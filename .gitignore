@@ -1,0 +1,16 @@
+# сборочные артефакты
+*.exe
+*.pdb
+*.mdb
+
+# установщик (собирается из FRAMEX Setup.iss)
+Setup/
+
+# временные и системные файлы
+*.tmp
+*.log
+Thumbs.db
+desktop.ini
+
+# папка тестов / мусора
+framex_test*/
