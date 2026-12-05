@@ -1,19 +1,29 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
+using Timer = System.Windows.Forms.Timer;
 
 namespace Framex
 {
     static class Program
     {
+        internal static bool OpenSettings;   // временный ключ --settings (проверка окна)
+
         [STAThread]
-        static void Main()
+        static void Main(string[] argv)
         {
+            if (argv != null)
+                foreach (string a in argv)
+                    if (a == "--settings") OpenSettings = true;
+
             // Все DLL лежат в подпапке lib — подхватываем их оттуда
             AppDomain.CurrentDomain.AssemblyResolve += (sender, args) =>
             {
@@ -198,6 +208,12 @@ namespace Framex
         static double gpuLoad = -100;
         static double gpuTemp = -100;
         static volatile bool ready;
+        static volatile string gpuName = "";     // имя видеокарты (любого вендора)
+
+        // имя GPU для диагностики ("AMD Radeon RX 580" и т.п.)
+        public static string GpuName { get { return gpuName; } }
+        // датчики уже стартовали?
+        public static bool Ready { get { return ready; } }
 
         public static void Start()
         {
@@ -237,6 +253,10 @@ namespace Framex
                             string kind = hw.HardwareType.ToString();
                             bool isCpu = (kind == "Cpu");
                             bool isGpu = kind.StartsWith("Gpu");
+
+                            // автоопределение видеокарты: NVIDIA / AMD / Intel
+                            if (isGpu && gpuName.Length == 0)
+                                gpuName = hw.Name;
 
                             hw.Update();
                             Collect(hw, isCpu, isGpu, cpuTempPref, gpuTempPref, gpuLoadPref,
@@ -380,7 +400,21 @@ namespace Framex
         static string[] names = { "RTSSSharedMemoryV2", @"Global\RTSSSharedMemoryOSD", @"RTSSSharedMemoryOSD" };
 
         static double lastFps = -1;
-        static DateTime lastStart = DateTime.MinValue;
+
+        // статус для меню «Диагностика»: RTSS-память доступна?
+        public static string StatusText()
+        {
+            foreach (string n in names)
+            {
+                IntPtr map = OpenFileMapping(FILE_MAP_READ, false, n);
+                if (map != IntPtr.Zero)
+                {
+                    CloseHandle(map);
+                    return "найден — пассивный фолбэк (FRAMEX его не запускает)";
+                }
+            }
+            return "не найден — не нужен, FPS считает PresentMon";
+        }
 
         // returns FPS; -1 only if we never saw a single value yet
         public static double Read()
@@ -388,22 +422,6 @@ namespace Framex
             double fps = ReadRaw();
             if (fps >= 0) { lastFps = fps; return fps; }
             return lastFps;      // keep the last known value, line never goes empty
-        }
-
-        // make sure RTSS itself is running (it is the only FPS source)
-        static void EnsureRtss()
-        {
-            if ((DateTime.UtcNow - lastStart).TotalSeconds < 20) return;
-            lastStart = DateTime.UtcNow;
-            try
-            {
-                if (Process.GetProcessesByName("RTSS").Length > 0) return;
-                string p = @"C:\Program Files (x86)\RivaTuner Statistics Server\RTSS.exe";
-                if (!System.IO.File.Exists(p))
-                    p = @"C:\Program Files\RivaTuner Statistics Server\RTSS.exe";
-                if (System.IO.File.Exists(p)) Process.Start(p);
-            }
-            catch (Exception) { }
         }
 
         static double ReadRaw()
@@ -418,7 +436,7 @@ namespace Framex
                 map = OpenFileMapping(FILE_MAP_READ, false, n);
                 if (map != IntPtr.Zero) break;
             }
-            if (map == IntPtr.Zero) { EnsureRtss(); return -1; }   // RTSS not running
+            if (map == IntPtr.Zero) return -1;   // RTSS не запущен — не трогаем его, это просто запасной источник
 
             IntPtr view = IntPtr.Zero;
             try
@@ -526,6 +544,603 @@ namespace Framex
     }
 
     // ------------------------------------------------------------------
+    // FPS via PresentMon (Intel) — считает кадры сам, RTSS не нужен
+    // ------------------------------------------------------------------
+    static class PresentMonFps
+    {
+        static Process proc;
+        static Thread reader;
+        static readonly object sync = new object();
+        static readonly Dictionary<uint, List<double>> samples = new Dictionary<uint, List<double>>();
+        static int idxPid = -1;
+        static int idxTime = -1;
+        static int idxMode = -1;
+        static int idxPlat = -1;
+        static readonly System.Collections.Generic.Dictionary<uint, string> seenMode =
+            new System.Collections.Generic.Dictionary<uint, string>();
+        static double lastFps = -1;
+        static string lastMode;
+        static DateTime lastStart = DateTime.MinValue;
+        static int logLines;
+        static int readCount;
+
+        // строка статуса для меню «Диагностика»
+        public static string StatusText()
+        {
+            try
+            {
+                if (proc != null && !proc.HasExited)
+                    return "запущен (pid " + proc.Id + ", кадров: " + readCount + ")";
+            }
+            catch (Exception) { }
+            return "не запущен — перезапустится автоматически";
+        }
+
+        // последний увиденный режим вывода игры
+        public static string LastMode
+        {
+            get { lock (sync) { return lastMode; } }
+        }
+
+        public static void Log(string msg)
+        {
+            try
+            {
+                string f = System.IO.Path.Combine(
+                    System.IO.Path.GetTempPath(), "framex_pm.log");
+                System.IO.File.AppendAllText(f,
+                    DateTime.Now.ToString("HH:mm:ss") + " " + msg + "\r\n");
+            }
+            catch (Exception) { }
+        }
+
+        // PresentMon.exe лежит в presentmon\ рядом с программой
+        static string FindExe()
+        {
+            string dir = AppDomain.CurrentDomain.BaseDirectory;
+            string[] cands = {
+                System.IO.Path.Combine(dir, @"presentmon\PresentMon.exe"),
+                System.IO.Path.Combine(dir, "PresentMon.exe")
+            };
+            foreach (string c in cands)
+                if (System.IO.File.Exists(c)) return c;
+            return null;
+        }
+
+        public static void Start()
+        {
+            if (proc != null && !proc.HasExited) return;
+            string exe = FindExe();
+            if (exe == null) return;
+            lastStart = DateTime.UtcNow;
+            // осиротевший PresentMon от прошлого запуска мешает новому —
+            // убиваем своих (только из нашей папки) перед стартом
+            try
+            {
+                foreach (Process stale in Process.GetProcessesByName("PresentMon"))
+                {
+                    try
+                    {
+                        if (stale.Id != Process.GetCurrentProcess().Id &&
+                            string.Equals(stale.MainModule.FileName, exe,
+                                StringComparison.OrdinalIgnoreCase))
+                            stale.Kill();
+                    }
+                    catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+            try
+            {
+                var psi = new ProcessStartInfo(exe,
+                    "--output_stdout --no_console_stats --stop_existing_session");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                proc = Process.Start(psi);
+                Log("start child pid=" + proc.Id);
+
+                reader = new Thread(ReadLoop);
+                reader.IsBackground = true;
+                reader.Start();
+
+                // отдельный поток жрёт stderr, иначе процесс может заблокироваться
+                Thread err = new Thread(delegate()
+                {
+                    try { while (proc != null && !proc.HasExited) proc.StandardError.ReadLine(); }
+                    catch (Exception) { }
+                });
+                err.IsBackground = true;
+                err.Start();
+            }
+            catch (Exception e) { Log("start EX: " + e.Message); proc = null; }
+        }
+
+        public static void Stop()
+        {
+            try
+            {
+                if (proc != null && !proc.HasExited) proc.Kill();
+            }
+            catch (Exception) { }
+            // убитый процесс оставляет ETW-сессию-сироту — она мешает
+            // следующим запускам PresentMon, гасим её явно
+            try
+            {
+                string exe = FindExe();
+                if (exe != null)
+                {
+                    var p = Process.Start(new ProcessStartInfo(exe,
+                        "--terminate_existing_session --no_console_stats"));
+                    p.WaitForExit(4000);
+                }
+            }
+            catch (Exception) { }
+        }
+
+        static void ReadLoop()
+        {
+            try
+            {
+                StreamReader rd = proc.StandardOutput;
+                string line;
+                while ((line = rd.ReadLine()) != null)
+                {
+                    if (line.Length == 0) continue;
+                    if (line.StartsWith("Application,"))
+                    {
+                        // заголовок CSV — запоминаем номера нужных колонок
+                        string[] h = line.Split(',');
+                        lock (sync)
+                        {
+                            idxPid = idxTime = idxMode = idxPlat = -1;
+                            for (int i = 0; i < h.Length; i++)
+                            {
+                                string n = h[i].Trim();
+                                if (n == "ProcessID") idxPid = i;
+                                else if (n == "TimeInMs") idxTime = i;
+                                else if (n == "PresentMode") idxMode = i;
+                                else if (n == "Platform") idxPlat = i;
+                            }
+                        }
+                        Log("header idxPid=" + idxPid + " idxTime=" + idxTime +
+                            " idxMode=" + idxMode + " idxPlat=" + idxPlat);
+                        continue;
+                    }
+                    logLines++;
+                    if (logLines % 200 == 0) Log("lines=" + logLines);
+                    Parse(line);
+                }
+                Log("EOF lines=" + logLines);
+            }
+            catch (Exception e) { Log("read EX: " + e.Message + " lines=" + logLines); }
+            lock (sync) { proc = null; }   // поток умер — Read() перезапустит
+        }
+
+        static void Parse(string line)
+        {
+            int p, t;
+            lock (sync)
+            {
+                if (idxPid < 0 || idxTime < 0) return;
+                p = idxPid; t = idxTime;
+            }
+            string[] f = line.Split(',');
+            if (f.Length <= Math.Max(p, t)) return;
+            int pid;
+            double ms;
+            if (!int.TryParse(f[p], out pid)) return;
+            // CSV — всегда точка как разделитель (invariant), иначе
+            // на ru-RU локали TryParse молча проваливается
+            if (!double.TryParse(f[t], System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out ms)) return;
+
+            lock (sync)
+            {
+                List<double> l;
+                if (!samples.TryGetValue((uint)pid, out l))
+                {
+                    l = new List<double>();
+                    samples[(uint)pid] = l;
+                }
+                l.Add(ms);
+                // держим только последние 3 секунды кадров
+                while (l.Count > 0 && ms - l[0] > 3000) l.RemoveAt(0);
+
+                // режим вывода (Exclusive/Flip/Composed) — логируем при смене
+                if (idxMode >= 0 && f.Length > idxMode)
+                {
+                    string key = idxPlat >= 0 && f.Length > idxPlat
+                        ? f[idxPlat].Trim() + " / " + f[idxMode].Trim()
+                        : f[idxMode].Trim();
+                    string old;
+                    if (!seenMode.TryGetValue((uint)pid, out old) || old != key)
+                    {
+                        seenMode[(uint)pid] = key;
+                        lastMode = key;
+                        Log("present pid=" + pid + " " + key);
+                    }
+                }
+            }
+        }
+
+        // fps одного процесса: среднее между последними кадрами
+        static double FpsOf(uint pid)
+        {
+            lock (sync)
+            {
+                List<double> l;
+                if (!samples.TryGetValue(pid, out l) || l.Count < 4) return -1;
+                int n = Math.Min(l.Count - 1, 20);
+                double sum = 0;
+                for (int i = l.Count - n; i < l.Count; i++) sum += l[i] - l[i - 1];
+                double avg = sum / n;
+                if (avg <= 0.01) return -1;
+                double v = 1000.0 / avg;
+                if (v < 0 || v > 10000) return -1;
+                return v;
+            }
+        }
+
+        // FG-окно → pid; если у него нет кадров — держим последнее значение
+        public static double Read()
+        {
+            uint fgPid = 0;
+            IntPtr fg = GetForegroundWindow();
+            if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid);
+            return Read(fgPid);
+        }
+
+        [DllImport("user32.dll")]
+        static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+
+        public static double Read(uint fgPid)
+        {
+            // PresentMon упал/не был найден — пробуем снова раз в 10 секунд
+            if ((proc == null || proc.HasExited) &&
+                (DateTime.UtcNow - lastStart).TotalSeconds > 10)
+                Start();
+
+            double result = lastFps;
+            if (fgPid != 0)
+            {
+                double v = FpsOf(fgPid);
+                if (v >= 0) { lastFps = v; result = v; }
+            }
+            readCount++;
+            if (readCount % 10 == 0)
+                Log("read fg=" + fgPid + " fps=" + result.ToString("0.0"));
+            return result;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Подсказка: приложение заняло весь экран — оверлей может быть не виден
+    // (эксклюзивный fullscreen не композится Windows, помогает borderless)
+    // ------------------------------------------------------------------
+    static class FsHint
+    {
+        [DllImport("user32.dll")]
+        static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")]
+        static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [DllImport("user32.dll")]
+        static extern bool GetWindowRect(IntPtr h, out RECT r);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLong")]
+        static extern int GetWindowLong32(IntPtr h, int idx);
+        [DllImport("user32.dll")]
+        static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+
+        const int GWL_STYLE = -16;
+        const int WS_CAPTION = 0x00C00000;
+        const uint PW_RENDERFULLCONTENT = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct RECT { public int Left, Top, Right, Bottom; }
+
+        static readonly List<uint> done = new List<uint>();
+        static DateTime last = DateTime.MinValue;
+
+        public static void Check(NotifyIcon tray)
+        {
+            if (tray == null) return;
+            if ((DateTime.UtcNow - last).TotalSeconds < 5) return;   // раз в 5 сек
+            last = DateTime.UtcNow;
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg == IntPtr.Zero) return;
+                uint pid = 0;
+                GetWindowThreadProcessId(fg, out pid);
+                if (pid == 0 || pid == (uint)Process.GetCurrentProcess().Id) return;
+                if (done.Contains(pid)) return;                     // уже проверяли
+
+                RECT r;
+                if (!GetWindowRect(fg, out r)) return;
+                // должно покрывать весь экран (окно от левого-верхнего
+                // края до правого-нижнего — с допуском 4px)
+                Rectangle sc = Screen.PrimaryScreen.Bounds;
+                if (r.Left > sc.Left + 4 || r.Top > sc.Top + 4 ||
+                    r.Right < sc.Right - 4 || r.Bottom < sc.Bottom - 4) return;
+
+                // обычное окно с заголовком — не наш случай
+                int style = GetWindowLong32(fg, GWL_STYLE);
+                if ((style & WS_CAPTION) != 0) return;
+
+                done.Add(pid);
+
+                // DWM рисует окно (borderless) — наш оверлей тоже виден, молчим.
+                // Чёрная картинка = окно не композится (эксклюзивный fullscreen)
+                if (IsDwmComposited(fg))
+                {
+                    PresentMonFps.Log("fs-hint: pid=" + pid +
+                        " composited (borderless) -> no balloon");
+                    return;
+                }
+
+                PresentMonFps.Log("fs-hint: pid=" + pid +
+                    " BLACK (exclusive fullscreen) -> balloon");
+
+                string name = "приложение";
+                try { name = Process.GetProcessById((int)pid).ProcessName; }
+                catch (Exception) { }
+
+                tray.ShowBalloonTip(8000, "FRAMEX",
+                    name + " идёт на весь экран. Если панель FRAMEX поверх него не видна — " +
+                    "в настройках игры выбери режим «Полноэкранный оконный» (borderless): " +
+                    "выглядит как полный экран, но оверлей работает.",
+                    ToolTipIcon.Info);
+            }
+            catch (Exception) { }
+        }
+
+        // если у окна есть DWM-поверхность — PrintWindow вернёт не-чёрную картинку
+        static bool IsDwmComposited(IntPtr hwnd)
+        {
+            RECT r;
+            if (!GetWindowRect(hwnd, out r)) return false;
+            int w = r.Right - r.Left, h = r.Bottom - r.Top;
+            if (w < 64 || h < 64) return true;      // мелкое окно — не fullscreen
+            try
+            {
+                using (Bitmap bmp = new Bitmap(w, h))
+                {
+                    using (Graphics g = Graphics.FromImage(bmp))
+                    {
+                        IntPtr dc = g.GetHdc();
+                        bool ok = PrintWindow(hwnd, dc, PW_RENDERFULLCONTENT);
+                        g.ReleaseHdc(dc);
+                        if (!ok) return false;
+                    }
+                    int stepX = Math.Max(1, w / 32), stepY = Math.Max(1, h / 24);
+                    int total = 0, lit = 0;
+                    for (int y = stepY / 2; y < h; y += stepY)
+                        for (int x = stepX / 2; x < w; x += stepX)
+                        {
+                            Color c = bmp.GetPixel(x, y);
+                            total++;
+                            if (c.R > 14 || c.G > 14 || c.B > 14) lit++;
+                        }
+                    return total > 0 && lit > total / 20;   // есть хоть что-то
+                }
+            }
+            catch (Exception) { return false; }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // ==================================================================
+    //  Тёмная палитра для меню трей (стиль ShareX, перенесено из V2)
+    // ==================================================================
+    class DarkTable : ProfessionalColorTable
+    {
+        public static readonly Color Bg = Color.FromArgb(37, 37, 38);
+        public static readonly Color Hover = Color.FromArgb(62, 62, 64);
+        public static readonly Color Line = Color.FromArgb(63, 63, 70);
+        public static readonly Color Acc = Color.FromArgb(0, 120, 215);
+
+        public override Color ToolStripDropDownBackground { get { return Bg; } }
+        public override Color ToolStripBorder { get { return Line; } }
+        public override Color ToolStripGradientBegin { get { return Bg; } }
+        public override Color ToolStripGradientMiddle { get { return Bg; } }
+        public override Color ToolStripGradientEnd { get { return Bg; } }
+
+        public override Color ImageMarginGradientBegin { get { return Bg; } }
+        public override Color ImageMarginGradientMiddle { get { return Bg; } }
+        public override Color ImageMarginGradientEnd { get { return Bg; } }
+        public override Color ImageMarginRevealedGradientBegin { get { return Bg; } }
+        public override Color ImageMarginRevealedGradientMiddle { get { return Bg; } }
+        public override Color ImageMarginRevealedGradientEnd { get { return Bg; } }
+
+        public override Color MenuBorder { get { return Line; } }
+        public override Color MenuItemBorder { get { return Line; } }
+        public override Color MenuItemSelected { get { return Hover; } }
+        public override Color MenuItemSelectedGradientBegin { get { return Hover; } }
+        public override Color MenuItemSelectedGradientEnd { get { return Hover; } }
+        public override Color MenuItemPressedGradientBegin { get { return Bg; } }
+        public override Color MenuItemPressedGradientMiddle { get { return Bg; } }
+        public override Color MenuItemPressedGradientEnd { get { return Bg; } }
+
+        public override Color SeparatorDark { get { return Line; } }
+        public override Color SeparatorLight { get { return Line; } }
+
+        public override Color CheckBackground { get { return Hover; } }
+        public override Color CheckSelectedBackground { get { return Acc; } }
+        public override Color CheckPressedBackground { get { return Acc; } }
+
+        public override Color RaftingContainerGradientBegin { get { return Bg; } }
+        public override Color RaftingContainerGradientEnd { get { return Bg; } }
+        public override Color OverflowButtonGradientBegin { get { return Bg; } }
+        public override Color OverflowButtonGradientMiddle { get { return Bg; } }
+        public override Color OverflowButtonGradientEnd { get { return Bg; } }
+    }
+
+    class DarkRenderer : ToolStripProfessionalRenderer
+    {
+        public DarkRenderer() : base(new DarkTable()) { }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = Color.White;
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            using (var b = new SolidBrush(DarkTable.Bg))
+                e.Graphics.FillRectangle(b, e.AffectedBounds);
+        }
+
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
+        {
+            // без серой полосы слева — фон и так тёмный
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            using (var p = new Pen(DarkTable.Line))
+            {
+                int w = e.Item.Width, h = e.Item.Height;
+                int y = h / 2;
+                e.Graphics.DrawLine(p, 14, y, Math.Max(w - 14, 15), y);
+            }
+        }
+
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+        {
+            e.ArrowColor = Color.FromArgb(200, 200, 200);
+            base.OnRenderArrow(e);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    //  Информация о ПК для окна настроек (WMI — собирается один раз в фоне)
+    // ------------------------------------------------------------------
+    static class SysInfo
+    {
+        static volatile string text;
+        static bool building;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        public struct DEVMODE
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+            public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+            public int dmFields;
+            public int dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+            public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+            public short dmLogPixels;
+            public int dmBitsPerPel, dmPelsWidth, dmPelsHeight;
+            public int dmDisplayFlags, dmDisplayFrequency;
+            public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType;
+            public int dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        static extern bool EnumDisplaySettings(string deviceName, int modeNum, ref DEVMODE devMode);
+
+        const int ENUM_CURRENT_SETTINGS = -1;
+
+        // отчёт; первый вызов стартует фоновый сбор (WMI медленный)
+        public static string Text()
+        {
+            if (text == null && !building)
+            {
+                building = true;
+                var t = new System.Threading.Thread(Build);
+                t.IsBackground = true;
+                t.Start();
+            }
+            return text != null ? text : "Загрузка информации о ПК…";
+        }
+
+        static void Build()
+        {
+            try
+            {
+                var sb = new System.Text.StringBuilder();
+                // TextBox — только \r\n, иначе строки слипаются;
+                // Consolas моноширинный — метка в 16 символов выравнивает колонку
+                const string F = "{0,-16}{1}\r\n";
+
+                try
+                {
+                    using (var mc = new System.Management.ManagementObjectSearcher(
+                        "SELECT Caption, Version, OSArchitecture FROM Win32_OperatingSystem"))
+                        foreach (var o in mc.Get())
+                        {
+                            string cap = ("" + o["Caption"]).Replace("Microsoft ", "").Trim();
+                            string ver = "" + o["Version"];
+                            int dot = ver.LastIndexOf('.');
+                            if (dot >= 0 && dot + 1 < ver.Length) ver = ver.Substring(dot + 1);
+                            string arch = ("" + o["OSArchitecture"]).StartsWith("64") ? "x64" : "x86";
+                            sb.AppendFormat(F, "ОС:", cap + "  (" + ver + ", " + arch + ")");
+                        }
+                }
+                catch (Exception) { }
+
+                try
+                {
+                    using (var mc = new System.Management.ManagementObjectSearcher(
+                        "SELECT Name, NumberOfCores, NumberOfLogicalProcessors FROM Win32_Processor"))
+                        foreach (var o in mc.Get())
+                        {
+                            string name = ((string)o["Name"]).Trim();
+                            // короткая запись, чтобы строка не переносилась
+                            sb.AppendFormat(F, "Процессор:",
+                                name + "  (" + o["NumberOfCores"] + "C / " +
+                                o["NumberOfLogicalProcessors"] + "T)");
+                        }
+                }
+                catch (Exception) { }
+
+                try
+                {
+                    using (var mc = new System.Management.ManagementObjectSearcher(
+                        "SELECT Manufacturer, Product FROM Win32_BaseBoard"))
+                        foreach (var o in mc.Get())
+                            sb.AppendFormat(F, "Плата:",
+                                ("" + o["Manufacturer"]).Trim() + " " +
+                                ("" + o["Product"]).Trim());
+                }
+                catch (Exception) { }
+
+                // видеокарта: WMI первым делом (NVIDIA/AMD/Intel),
+                // запасной вариант — имя из LibreHardwareMonitor
+                string gpu = "";
+                try
+                {
+                    using (var mc = new System.Management.ManagementObjectSearcher(
+                        "SELECT Name FROM Win32_VideoController"))
+                        foreach (var o in mc.Get())
+                            if (gpu.Length == 0) gpu = ((string)o["Name"]).Trim();
+                }
+                catch (Exception) { }
+                if (gpu.Length == 0) gpu = CpuTemp.GpuName;
+                sb.AppendFormat(F, "Видеокарта:", gpu.Length > 0 ? gpu : "—");
+
+                bool ok;
+                sb.AppendFormat(F, "Память:", SystemMetrics.RamText(out ok)
+                    .Replace("GB", " ГБ"));
+
+                DEVMODE dm = new DEVMODE();
+                dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
+                if (EnumDisplaySettings(null, ENUM_CURRENT_SETTINGS, ref dm))
+                    sb.AppendFormat(F, "Экран:",
+                        dm.dmPelsWidth + "×" + dm.dmPelsHeight +
+                        " @ " + dm.dmDisplayFrequency + " Гц");
+
+                text = sb.ToString().TrimEnd();
+            }
+            catch (Exception e) { text = "Ошибка чтения: " + e.Message; }
+        }
+    }
+
     // Overlay window
     // ------------------------------------------------------------------
     class OverlayForm : Form
@@ -535,6 +1150,17 @@ namespace Framex
         const int WS_EX_TOPMOST = 0x00000008;
         const int WS_EX_NOACTIVATE = 0x08000000;
         const int WS_EX_LAYERED = 0x00080000;
+
+        // принудительное «поверх всех» — игра тоже может встать в TOPMOST
+        // и перекрыть нас (z-order между топмостами решает порядок)
+        static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        const uint SWP_NOSIZE = 0x0001;
+        const uint SWP_NOMOVE = 0x0002;
+        const uint SWP_NOACTIVATE = 0x0010;
+
+        [DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter,
+            int x, int y, int cx, int cy, uint flags);
 
         // ---- layered window (per-pixel alpha, no fuchsia key) ----
         [StructLayout(LayoutKind.Sequential)] struct POINT { public int X, Y; }
@@ -571,7 +1197,9 @@ namespace Framex
         Timer timer;
         NotifyIcon tray;
         int corner;                       // 0..7 see titles[]
+        bool topmostOn = true;            // «Поверх окон» в трее (галочка)
         int scaleIdx;                     // 0..3
+        static bool fpsRtss;              // FPS-режим: false = PresentMon (по умолчанию), true = RTSS
         int styleIdx;                     // 0..4 (0 = default)
         bool horizontal;                  // false = в столбик, true = в строку
         bool[] showLine = { true, true, true, true };   // FPS, GPU, CPU, RAM
@@ -583,6 +1211,7 @@ namespace Framex
         ToolStripMenuItem[] lineItems;
         ToolStripMenuItem[] colorItems;
         ToolStripMenuItem[] layoutItems;
+        ToolStripMenuItem topItem;
 
         static readonly float[] fontSizes = { 9f, 11f, 14f, 17f };
         const int gapH = 18;              // отступ между блоками в горизонтальной раскладке
@@ -641,8 +1270,9 @@ namespace Framex
             get
             {
                 CreateParams cp = base.CreateParams;
-                cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_TOPMOST |
+                cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW |
                               WS_EX_NOACTIVATE | WS_EX_LAYERED;
+                if (topmostOn) cp.ExStyle |= WS_EX_TOPMOST;
                 return cp;
             }
         }
@@ -652,13 +1282,13 @@ namespace Framex
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             ShowInTaskbar = false;
-            TopMost = true;
             Text = "FRAMEX";
             // no BackColor / TransparencyKey: per-pixel alpha instead
 
             font = new Font("Consolas", 11f, FontStyle.Bold);
 
             LoadSettings();
+            TopMost = topmostOn;        // из настройки «Поверх окон»
             SaveSettings();          // закрепить настройки под новым именем проекта
 
             SystemMetrics.Init();
@@ -723,11 +1353,15 @@ namespace Framex
             object st = k.GetValue("style");
             object fn = k.GetValue("font");
             object lay = k.GetValue("layout");
+            object tm = k.GetValue("topmost");
+            object fr = k.GetValue("fpsrtss");
             if (c is int) corner = (int)c;
             if (s is int) scaleIdx = (int)s;
             if (st is int) styleIdx = (int)st;
             if (fn is string && (string)fn != "") fontName = (string)fn;
             if (lay is int) horizontal = ((int)lay != 0);
+            if (tm is int) topmostOn = ((int)tm != 0);
+            if (fr is int) fpsRtss = ((int)fr != 0);
             for (int i = 0; i < 4; i++)
             {
                 object v = k.GetValue(regLines[i]);
@@ -742,7 +1376,7 @@ namespace Framex
             }
         }
 
-        static bool FontExists(string name)
+        public static bool FontExists(string name)
         {
             try
             {
@@ -752,7 +1386,7 @@ namespace Framex
             catch (Exception) { return false; }
         }
 
-        void SaveSettings()
+        public void SaveSettings()
         {
             try
             {
@@ -763,6 +1397,8 @@ namespace Framex
                     k.SetValue("style", styleIdx, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("font", fontName, Microsoft.Win32.RegistryValueKind.String);
                     k.SetValue("layout", horizontal ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("topmost", topmostOn ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("fpsrtss", fpsRtss ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
                     for (int i = 0; i < 4; i++)
                     {
                         k.SetValue(regLines[i], showLine[i] ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
@@ -866,7 +1502,7 @@ namespace Framex
             Render();
         }
 
-        void SetStyle(int s)
+        public void SetStyle(int s)
         {
             if (s < 0 || s > 4) s = 0;
             styleIdx = s;
@@ -876,7 +1512,7 @@ namespace Framex
             Render();
         }
 
-        void PickColor(int idx)
+        public void PickColor(int idx)
         {
             using (var dlg = new ColorDialog())
             {
@@ -897,6 +1533,21 @@ namespace Framex
         void BuildTray()
         {
             var menu = new ContextMenuStrip();
+            menu.Renderer = new DarkRenderer();     // тёмное меню (стиль V2)
+
+            // --- открыть окно настроек ---
+            var open = new ToolStripMenuItem("Настройки…");
+            open.Font = new Font(open.Font, FontStyle.Bold);
+            open.Click += delegate { ShowWindow(); };
+            menu.Items.Add(open);
+            menu.Items.Add(new ToolStripSeparator());
+
+            // --- поверх окон (галочка) ---
+            topItem = new ToolStripMenuItem("Поверх окон");
+            topItem.Checked = topmostOn;
+            topItem.Click += delegate { SetTopmost(!topmostOn); };
+            menu.Items.Add(topItem);
+            menu.Items.Add(new ToolStripSeparator());
 
             // --- позиция на экране (8 вариантов) ---
             var posMenu = new ToolStripMenuItem("Позиция");
@@ -1022,13 +1673,73 @@ namespace Framex
             tray.Text = "FRAMEX";
             tray.ContextMenuStrip = menu;
             tray.Visible = true;
+            // левый клик по иконке — открыть окно настроек (как в V2)
+            tray.MouseClick += delegate(object s, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left) ShowWindow();
+            };
 
             Icon = AppIcon();       // иконка окна (Alt-Tab)
         }
 
+        // строки статуса — их показывает окно настроек (страница «Диагностика»)
+        public static string[] DiagLines()
+        {
+            var l = new List<string>();
+            l.Add("Источник FPS: " + (fpsRtss
+                ? "RTSS (RivaTuner)"
+                : "PresentMon (по умолчанию)"));
+            l.Add("FPS (PresentMon): " +
+                (fpsRtss ? "выключен — включён режим RTSS" : PresentMonFps.StatusText()));
+            string mode = PresentMonFps.LastMode;
+            l.Add("Режим вывода: " + (string.IsNullOrEmpty(mode) ? "ещё не виден" : mode));
+            l.Add("Фолбэк RTSS: " + RtssFps.StatusText());
+
+            // GPU: автоопределение вендора — NVIDIA через NVML,
+            // AMD/Intel через LibreHardwareMonitor (ADL — тот же драйвер, что у Адреналина)
+            bool ok = false;
+            string gpu = GpuNvml.Read(out ok);
+            string name = CpuTemp.GpuName;
+            if (ok)
+            {
+                l.Add("GPU: " + (name.Length > 0 ? name : "NVIDIA") + " — " + gpu +
+                      "   [NVML]");
+            }
+            else
+            {
+                gpu = CpuTemp.GpuText(out ok);
+                if (ok)
+                    l.Add("GPU: " + (name.Length > 0 ? name : "неизвестна") + " — " +
+                          gpu + "   [LibreHW/ADL]");
+                else if (!CpuTemp.Ready)
+                    l.Add("GPU: датчики запускаются…");
+                else
+                    l.Add("GPU: " + (name.Length > 0 ? name : "данных нет") +
+                          " — нет температуры (если AMD: запустите от имени администратора)");
+            }
+
+            string cpu = CpuTemp.Read();
+            l.Add("CPU: " + (string.IsNullOrEmpty(cpu) || cpu == "--" ? "недоступно" : cpu));
+            return l.ToArray();
+        }
+
+        // открыть лог в системном редакторе (общий хелпер)
+        public static void OpenLog()
+        {
+            string logFile = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(), "framex_pm.log");
+            try
+            {
+                if (!System.IO.File.Exists(logFile))
+                    System.IO.File.WriteAllText(logFile, "");
+                System.Diagnostics.Process.Start(logFile);
+            }
+            catch (Exception e) { MessageBox.Show(e.Message, "FRAMEX"); }
+        }
+
         // иконка из ресурсов самого exe (вшита через /win32icon)
         static Icon appIcon;
-        static Icon AppIcon()
+        public static Icon AppIcon()
         {
             if (appIcon == null)
             {
@@ -1042,13 +1753,138 @@ namespace Framex
             return appIcon;
         }
 
-        void ApplyCorner(int c)
+        public void ApplyCorner(int c)
         {
             corner = c;
             Place();
             for (int i = 0; i < cornerItems.Length; i++)
                 cornerItems[i].Checked = (i == c);
             Render();
+        }
+
+        // ============ API для окна настроек (MainWindow) ============
+
+        MainWindow win;
+
+        // открыть окно настроек (или поднять, если уже открыто)
+        public void ShowWindow()
+        {
+            if (win == null || win.IsDisposed)
+                win = new MainWindow(this);
+            if (win.WindowState == FormWindowState.Minimized)
+                win.WindowState = FormWindowState.Normal;
+            win.Show();
+            win.BringToFront();
+            win.Activate();
+            win.RefreshUi();
+        }
+
+        public static string[] PosTitles() { return titles; }
+        public static string[] FontNames() { return fontNames; }
+
+        public void SetScaleIdx(int s)
+        {
+            if (s < 0 || s > 3) return;
+            scaleIdx = s;
+            SaveSettings();
+            UpdateScale();
+        }
+
+        public void SetFontName(string name)
+        {
+            if (!FontExists(name)) return;
+            fontName = name;
+            SaveSettings();
+            UpdateScale();
+        }
+
+        // включить/выключить строку (нельзя выключить все сразу)
+        public void SetLine(int i, bool on)
+        {
+            if (i < 0 || i > 3) return;
+            showLine[i] = on;
+            if (!AnyLine()) showLine[i] = true;
+            SaveSettings();
+            UpdateScale();
+        }
+
+        // режим FPS: false = PresentMon (по умолчанию), true = RTSS (RivaTuner)
+        public void SetFpsRtss(bool on)
+        {
+            fpsRtss = on;
+            SaveSettings();
+            if (on)
+            {
+                PresentMonFps.Stop();   // не держим ETW-сессию зря
+                EnsureRtss();           // RTSS нужен — запускаем ТОЛЬКО в этот момент
+            }
+            else
+            {
+                PresentMonFps.Start();  // возврат к PresentMon (RTSS не трогаем)
+            }
+        }
+
+        public bool CfgFpsRtss() { return fpsRtss; }
+
+        // RivaTuner запускается строго по галке «Режим RTSS» — никогда сам по себе
+        static void EnsureRtss()
+        {
+            try
+            {
+                foreach (Process p in Process.GetProcessesByName("RTSS"))
+                {
+                    p.Dispose();
+                    PresentMonFps.Log("rtss mode: RTSS уже запущен");
+                    return;
+                }
+                string[] cands = {
+                    Environment.ExpandEnvironmentVariables(@"%ProgramFiles(x86)%\RTSS\RTSS.exe"),
+                    Environment.ExpandEnvironmentVariables(@"%ProgramFiles%\RTSS\RTSS.exe"),
+                    @"C:\Program Files (x86)\RTSS\RTSS.exe"
+                };
+                foreach (string c in cands)
+                {
+                    if (!System.IO.File.Exists(c)) continue;
+                    Process.Start(c);
+                    PresentMonFps.Log("rtss mode: RTSS запущен (" + c + ")");
+                    return;
+                }
+                PresentMonFps.Log("rtss mode: RTSS.exe не найден — установите RivaTuner");
+            }
+            catch (Exception e) { PresentMonFps.Log("rtss mode: launch EX " + e.Message); }
+        }
+
+        public void ResetColors()
+        {
+            for (int i = 0; i < 4; i++) colorPicked[i] = false;
+            SaveSettings();
+            Render();
+        }
+
+        // строка живых показаний для окна
+        public string StatusLine()
+        {
+            return "FPS " + sFps + "   GPU " + sGpu + "   CPU " + sCpu + "   RAM " + sRam;
+        }
+
+        // ---- чтение текущих настроек окном ----
+        public int CfgCorner() { return corner; }
+        public int CfgScale() { return scaleIdx; }
+        public int CfgStyle() { return styleIdx; }
+        public string CfgFont() { return fontName; }
+        public bool CfgHorizontal() { return horizontal; }
+        public bool CfgLine(int i) { return showLine[i]; }
+        public bool CfgColorPicked(int i) { return colorPicked[i]; }
+        public Color CfgLineColor(int i) { return lineColors[i]; }
+        public Color CfgTextColor(int i) { return LineColor(i); }
+
+        // «Поверх окон» в трее: снять/поставить галочку
+        void SetTopmost(bool on)
+        {
+            topmostOn = on;
+            TopMost = on;                    // снимает/ставляет WS_EX_TOPMOST
+            if (topItem != null) topItem.Checked = on;
+            SaveSettings();
         }
 
         // только переставляет панель по выбранной позиции (без отрисовки)
@@ -1071,7 +1907,7 @@ namespace Framex
             }
         }
 
-        void SetLayout(int l)
+        public void SetLayout(int l)
         {
             horizontal = (l != 0);
             SaveSettings();
@@ -1082,7 +1918,17 @@ namespace Framex
 
         void OnTick(object sender, EventArgs e)
         {
-            double fps = RtssFps.Read();
+            // источник FPS: PresentMon (по умолчанию) или RTSS — по настройке
+            double fps;
+            if (fpsRtss)
+            {
+                fps = RtssFps.Read();               // явный режим RTSS
+            }
+            else
+            {
+                fps = PresentMonFps.Read();
+                if (fps < 0) fps = RtssFps.Read();  // пассивный фолбэк
+            }
             sFps = fps >= 0 ? string.Format("{0:0}", fps) : "--";
 
             bool ok;
@@ -1094,13 +1940,27 @@ namespace Framex
             if (t != "--") sCpu += "  " + t;
             sRam = SystemMetrics.RamText(out ok);
 
+            // игра в TOPMOST? поднимаем себя снова — иначе можем быть перекрыты
+            if (topmostOn && IsHandleCreated)
+                SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+
+            FsHint.Check(tray);     // fullscreen-подсказка в трее
+
             Render();
         }
 
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
+            if (fpsRtss) EnsureRtss();          // режим RTSS сохранён — поднимаем RTSS
+            else PresentMonFps.Start();         // кадровый источник FPS (без RTSS)
             Render();               // first frame right after handle creation
+            if (Program.OpenSettings)
+            {
+                Program.OpenSettings = false;
+                BeginInvoke(new MethodInvoker(ShowWindow));
+            }
         }
 
         // ---------------- layered (alpha) rendering ----------------
@@ -1347,6 +2207,7 @@ namespace Framex
         {
             if (disposing)
             {
+                PresentMonFps.Stop();
                 if (timer != null) timer.Dispose();
                 if (tray != null) { tray.Visible = false; tray.Dispose(); }
                 if (font != null) font.Dispose();
