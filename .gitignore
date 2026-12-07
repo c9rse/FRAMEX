@@ -3,6 +3,9 @@
 *.pdb
 *.mdb
 
+# промежуточная сборка хука (актуальная — framex_hook.dll в корне)
+src/hook/*.dll
+
 # установщик (собирается из FRAMEX Setup.iss)
 Setup/
 

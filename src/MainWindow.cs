@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 using System.Windows.Forms;
 
 namespace Framex
@@ -13,6 +14,7 @@ namespace Framex
         Panel content;
         Button[] nav;
         Panel[] page;
+
         GButton[] posB = new GButton[8];
         GButton[] layB = new GButton[2];
         GButton[] sizB = new GButton[4];
@@ -20,18 +22,98 @@ namespace Framex
         GButton[] styB = new GButton[5];
         GButton[] linB = new GButton[4];
         GButton[] colB = new GButton[4];
-        Label stat;
-        Label diagText;
+        TrackBar[] alphaTr = new TrackBar[4];
+        Label[] alphaVal = new Label[4];
+        GButton brandBtn;
+        GButton graphBtn;
+        GButton[] langB = new GButton[4];
+
+        TextBox diagText;
         GButton rtssBtn;
+        GButton injectBtn;
         TextBox sysBox;
+        Timer uiTimer;
+
         bool sync;
         int sel = -1;
+        const int SIDEBAR_WIDTH = 232;
 
-        // --- ПАЛИТРА: тёмная «графит» / светлая (переключатель в левом меню) ---
-        static bool Light;                          // true = светлая тема
+        // Графитовая основа интерфейса. Светлая тема оставлена как дополнительная опция.
+        static bool Light;
         static Color BG, SIDE, SIDE_H, PAGE, BTN, BTN_H, BTN_P, TXT, DIM, SILVER;
         static Color NAV_TEXT, NAV_OFF, EXIT_C, SIDE_LINE, ICON_C;
-        static Color CARD_T, CARD_B, CARD_EDGE, CARD_SHINE;
+        static Color CARD_T, CARD_B, CARD_EDGE, CARD_SHINE, INPUT_BG;
+
+        static readonly Font UI_FONT = new Font("Segoe UI Semibold", 10.5f, FontStyle.Regular);
+        static readonly Font UI_FONT_SMALL = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+        static readonly Font HEADER_FONT = new Font("Segoe UI Semibold", 20f, FontStyle.Bold);
+        static readonly Font SECTION_FONT = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold);
+
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        // системные скроллбары WinForms светлые даже в тёмной теме — красим их в графит
+        [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool EnumChildWindows(IntPtr hWnd, EnumProc lpEnumFunc, IntPtr lParam);
+
+        delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+
+        static readonly EnumProc scrollEnum = DarkScrollBar;
+
+        const int GWL_STYLE = -16;
+        const int WS_HSCROLL = 0x00100000;
+        const int WS_VSCROLL = 0x00200000;
+        const uint RDW_INVALIDATE = 0x0002;
+        const uint RDW_ALLCHILDREN = 0x0080;
+        const uint RDW_UPDATENOW = 0x0100;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool RedrawWindow(IntPtr hWnd, IntPtr lprcUpdate, IntPtr hrgnUpdate, uint flags);
+
+        // уже перекрашенные окна (чтобы не дёргать тему каждые 700 мс)
+        static readonly System.Collections.Generic.HashSet<long> themed =
+            new System.Collections.Generic.HashSet<long>();
+
+        static bool DarkScrollBar(IntPtr hWnd, IntPtr lParam)
+        {
+            // скроллбар WinForms-панели — это не отдельное окно, а WS_VSCROLL
+            // на самой панели (её рисует система в non-client области)
+            int style = GetWindowLong(hWnd, GWL_STYLE);
+            bool isScrollBarWindow = false;
+            var cls = new System.Text.StringBuilder(64);
+            GetClassName(hWnd, cls, 64);
+            if (cls.ToString().IndexOf("ScrollBar") >= 0) isScrollBarWindow = true;
+
+            if ((isScrollBarWindow || (style & (WS_VSCROLL | WS_HSCROLL)) != 0) &&
+                !themed.Contains(hWnd.ToInt64()))
+            {
+                themed.Add(hWnd.ToInt64());
+                try
+                {
+                    SetWindowTheme(hWnd, "DarkMode_Explorer", null);
+                    RedrawWindow(hWnd, IntPtr.Zero, IntPtr.Zero,
+                        RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+                }
+                catch (Exception) { }
+            }
+            return true;
+        }
+
+        void DarkenScrollbars()
+        {
+            if (Light || !IsHandleCreated) return;
+            try { EnumChildWindows(Handle, scrollEnum, IntPtr.Zero); }
+            catch (Exception) { }
+        }
 
         static void ApplyPalette()
         {
@@ -39,59 +121,65 @@ namespace Framex
             {
                 BG = Color.FromArgb(244, 245, 247);
                 SIDE = Color.FromArgb(233, 235, 239);
-                SIDE_H = Color.FromArgb(222, 225, 231);
-                PAGE = Color.FromArgb(252, 252, 254);
+                SIDE_H = Color.FromArgb(220, 224, 231);
+                PAGE = Color.FromArgb(249, 250, 252);
                 BTN = Color.FromArgb(255, 255, 255);
                 BTN_H = Color.FromArgb(240, 242, 246);
                 BTN_P = Color.FromArgb(229, 232, 238);
                 TXT = Color.FromArgb(32, 34, 40);
                 DIM = Color.FromArgb(108, 112, 122);
-                SILVER = Color.FromArgb(52, 96, 138);          // ссылки
+                SILVER = Color.FromArgb(72, 101, 139);
                 NAV_TEXT = Color.FromArgb(55, 60, 70);
                 NAV_OFF = Color.FromArgb(116, 121, 132);
-                EXIT_C = Color.FromArgb(200, 52, 64);
+                EXIT_C = Color.FromArgb(190, 60, 70);
                 SIDE_LINE = Color.FromArgb(206, 209, 215);
                 ICON_C = Color.FromArgb(72, 77, 88);
-                CARD_T = Color.FromArgb(252, 255, 255, 255);    // карточка сверху
-                CARD_B = Color.FromArgb(252, 243, 244, 247);    // снизу
-                CARD_EDGE = Color.FromArgb(45, 20, 24, 34);
-                CARD_SHINE = Color.FromArgb(35, 255, 255, 255);
+                CARD_T = Color.FromArgb(252, 255, 255, 255);
+                CARD_B = Color.FromArgb(250, 241, 243, 247);
+                CARD_EDGE = Color.FromArgb(48, 20, 24, 34);
+                CARD_SHINE = Color.FromArgb(75, 255, 255, 255);
+                INPUT_BG = Color.FromArgb(239, 241, 245);
             }
             else
             {
                 BG = Color.FromArgb(18, 18, 20);
                 SIDE = Color.FromArgb(12, 12, 14);
-                SIDE_H = Color.FromArgb(30, 30, 33);
+                SIDE_H = Color.FromArgb(29, 29, 33);
                 PAGE = Color.FromArgb(26, 26, 29);
-                BTN = Color.FromArgb(35, 35, 38);
-                BTN_H = Color.FromArgb(50, 50, 55);
-                BTN_P = Color.FromArgb(28, 28, 30);
-                TXT = Color.FromArgb(240, 240, 245);
-                DIM = Color.FromArgb(140, 140, 150);
-                SILVER = Color.FromArgb(200, 200, 200);
-                NAV_TEXT = Color.FromArgb(198, 213, 229);
-                NAV_OFF = Color.FromArgb(153, 174, 193);
-                EXIT_C = Color.FromArgb(255, 145, 155);
-                SIDE_LINE = Color.FromArgb(35, 35, 38);
-                ICON_C = Color.FromArgb(210, 210, 215);
-                CARD_T = Color.FromArgb(242, 35, 35, 38);
-                CARD_B = Color.FromArgb(242, 22, 22, 24);
-                CARD_EDGE = Color.FromArgb(80, 255, 255, 255);
-                CARD_SHINE = Color.FromArgb(30, 255, 255, 255);
+                BTN = Color.FromArgb(39, 39, 43);
+                BTN_H = Color.FromArgb(53, 53, 59);
+                BTN_P = Color.FromArgb(30, 30, 34);
+                TXT = Color.FromArgb(244, 244, 248);
+                DIM = Color.FromArgb(151, 151, 162);
+                SILVER = Color.FromArgb(190, 199, 213);
+                NAV_TEXT = Color.FromArgb(220, 223, 231);
+                NAV_OFF = Color.FromArgb(151, 154, 165);
+                EXIT_C = Color.FromArgb(244, 132, 145);
+                SIDE_LINE = Color.FromArgb(39, 39, 44);
+                ICON_C = Color.FromArgb(198, 202, 212);
+                CARD_T = Color.FromArgb(247, 37, 37, 41);
+                CARD_B = Color.FromArgb(247, 24, 24, 28);
+                CARD_EDGE = Color.FromArgb(62, 255, 255, 255);
+                CARD_SHINE = Color.FromArgb(28, 255, 255, 255);
+                INPUT_BG = Color.FromArgb(21, 21, 24);
             }
+
+            MainWindowPalette.CardTop = CARD_T;
+            MainWindowPalette.CardBottom = CARD_B;
+            MainWindowPalette.CardBorder = CARD_EDGE;
+            MainWindowPalette.CardHighlight = CARD_SHINE;
             NavButton.SetPalette(Light);
             GButton.SetPalette(Light);
         }
 
-        // выбор темы хранится в реестре рядом с остальными настройками
         static bool LoadTheme()
         {
             try
             {
-                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Software\\FRAMEX"))
+                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Software\\FRAMEX"))
                 {
-                    object v = (k != null) ? k.GetValue("uiwhite") : null;
-                    if (v is int) return ((int)v) != 0;
+                    object value = key != null ? key.GetValue("uiwhite") : null;
+                    if (value is int) return ((int)value) != 0;
                 }
             }
             catch (Exception) { }
@@ -102,50 +190,71 @@ namespace Framex
         {
             try
             {
-                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey("Software\\FRAMEX"))
-                    if (k != null)
-                        k.SetValue("uiwhite", Light ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey("Software\\FRAMEX"))
+                {
+                    if (key != null)
+                        key.SetValue("uiwhite", Light ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                }
             }
             catch (Exception) { }
         }
-
-        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
-        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
         public MainWindow(OverlayForm a)
         {
             app = a;
             Light = LoadTheme();
-            ApplyPalette();                     // палитра до построения контролов
-            Text = "FRAMEX";
+            ApplyPalette();
+
+            Text = "FRAMEX — настройки";
             try { Icon = OverlayForm.AppIcon(); } catch (Exception) { }
             StartPosition = FormStartPosition.CenterScreen;
-            Size = new Size(900, 640);
-            MinimumSize = new Size(820, 580);
+            Size = new Size(1180, 880);
+            MinimumSize = new Size(1000, 680);
             BackColor = BG;
-            Font = new Font("Segoe UI", 9.5f);
-            MinimizeBox = false;
+            Font = UI_FONT_SMALL;
+            MinimizeBox = true;
+            MaximizeBox = true;
+            AutoScaleMode = AutoScaleMode.Dpi;
             DoubleBuffered = true;
+            KeyPreview = true;
 
             BuildNav();
             BuildPages();
             SelectPage(0);
             RefreshUi();
 
-            var tmr = new Timer();
-            tmr.Interval = 500;
-            tmr.Tick += delegate
+            uiTimer = new Timer();
+            uiTimer.Interval = 700;
+            uiTimer.Tick += delegate
             {
-                if (stat != null && app != null) stat.Text = app.StatusLine();
-                if (diagText != null && sel == 5)
-                    diagText.Text = string.Join("\n", OverlayForm.DiagLines());
-                if (sysBox != null && sel == 6)
+                if (IsDisposed || !Visible || app == null) return;
+                DarkenScrollbars();   // скроллбары могли появиться позже — перекрашиваем
+                if (diagText != null && sel == 2)
+                    diagText.Text = string.Join(Environment.NewLine, OverlayForm.DiagLines());
+                if (sysBox != null && sel == 3)
                 {
-                    string s = SysInfo.Text();
-                    if (sysBox.Text != s) sysBox.Text = s;
+                    string text = SysInfo.Text();
+                    if (sysBox.Text != text) sysBox.Text = text;
                 }
             };
-            tmr.Start();
+            uiTimer.Start();
+
+            VisibleChanged += delegate
+            {
+                if (uiTimer != null) uiTimer.Enabled = Visible;
+                if (Visible) RefreshUi();
+            };
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && uiTimer != null)
+            {
+                uiTimer.Stop();
+                uiTimer.Dispose();
+                uiTimer = null;
+            }
+            base.Dispose(disposing);
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -156,9 +265,9 @@ namespace Framex
                 int one = 1;
                 if (DwmSetWindowAttribute(Handle, 20, ref one, 4) != 0)
                     DwmSetWindowAttribute(Handle, 19, ref one, 4);
-                int round = 2;   
+                int round = 2;
                 DwmSetWindowAttribute(Handle, 33, ref round, 4);
-                int backdrop = 2; 
+                int backdrop = 2;
                 DwmSetWindowAttribute(Handle, 38, ref backdrop, 4);
             }
             catch (Exception) { }
@@ -181,507 +290,856 @@ namespace Framex
             RefreshUi();
         }
 
-        // ---------------- переключение темы ----------------
+        // ---------------- ТЕМА И ЯЗЫК ----------------
+        void RebuildInterface(int keepPage)
+        {
+            SuspendLayout();
+            for (int i = Controls.Count - 1; i >= 0; i--)
+                Controls[i].Dispose();
+            Controls.Clear();
+
+            BackColor = BG;
+            BuildNav();
+            BuildPages();
+            SelectPage(keepPage);
+            RefreshUi();
+            ResumeLayout(true);
+        }
+
         void ToggleTheme()
         {
             Light = !Light;
             ApplyPalette();
             SaveTheme();
+            RebuildInterface(sel < 0 ? 0 : sel);
+        }
 
-            // окно пересобирается целиком — так все контролы гарантированно
-            // получают новую палитру (те же цвета, другая тема)
-            int keep = (sel < 0) ? 0 : sel;
-            foreach (Control c in Controls) c.Dispose();
-            Controls.Clear();
-            BackColor = BG;
-            BuildNav();
-            BuildPages();
-            SelectPage(keep);
-            RefreshUi();
+        void SetLang(string code)
+        {
+            if (code == Loc.Lang) return;
+            Loc.Set(code);
+            try { SysInfo.Reset(); } catch (Exception) { }
+            try { app.RebuildTray(); } catch (Exception) { }
+            RebuildInterface(sel < 0 ? 0 : sel);
         }
 
         // ---------------- ЛЕВОЕ МЕНЮ ----------------
         void BuildNav()
         {
-            var side = new Panel();
+            Panel side = new Panel();
             side.BackColor = SIDE;
             side.Location = new Point(0, 0);
-            side.Size = new Size(212, ClientSize.Height);
+            side.Size = new Size(SIDEBAR_WIDTH, ClientSize.Height);
             side.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
 
-            var head = new Panel();
+            Panel head = new Panel();
             head.BackColor = SIDE;
             head.Location = new Point(0, 0);
-            head.Size = new Size(212, 68);
-            
-            var logoPic = new PictureBox();
+            head.Size = new Size(SIDEBAR_WIDTH, 112);
+
+            PictureBox logoPic = new PictureBox();
             logoPic.SizeMode = PictureBoxSizeMode.Zoom;
-            logoPic.Size = new Size(40, 40);
-            logoPic.Location = new Point(20, 14);
+            logoPic.Size = new Size(46, 46);
+            logoPic.Location = new Point(20, 25);
             logoPic.BackColor = Color.Transparent;
-            // логотип: рядом с exe (logo\new.png), иначе logo.png, иначе — ничего
-            try
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string[] logoCandidates = new string[]
             {
-                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                foreach (string cand in new string[] {
-                    System.IO.Path.Combine(baseDir, "logo", "new.png"),
-                    System.IO.Path.Combine(baseDir, "logo.png"),
-                    "logo.png" })
+                Path.Combine(baseDir, "logo", "new.png"),
+                Path.Combine(baseDir, "logo.png"),
+                Path.Combine(baseDir, "logo", "logo.png")
+            };
+            for (int i = 0; i < logoCandidates.Length; i++)
+            {
+                try
                 {
-                    if (System.IO.File.Exists(cand)) { logoPic.Image = Image.FromFile(cand); break; }
+                    if (File.Exists(logoCandidates[i]))
+                    {
+                        using (Image source = Image.FromFile(logoCandidates[i]))
+                            logoPic.Image = new Bitmap(source);
+                        break;
+                    }
                 }
+                catch (Exception) { }
             }
-            catch (Exception) { }
-            
+
+            Label brand = new Label();
+            brand.Text = "FRAMEX";
+            brand.Font = new Font("Segoe UI Semibold", 16f, FontStyle.Bold);
+            brand.ForeColor = TXT;
+            brand.BackColor = Color.Transparent;
+            brand.AutoSize = true;
+            brand.Location = new Point(78, 28);
+
+            Label brandSub = new Label();
+            brandSub.Text = "PERFORMANCE OVERLAY";
+            brandSub.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
+            brandSub.ForeColor = DIM;
+            brandSub.BackColor = Color.Transparent;
+            brandSub.AutoSize = true;
+            brandSub.Location = new Point(80, 57);
+
             head.Controls.Add(logoPic);
+            head.Controls.Add(brand);
+            head.Controls.Add(brandSub);
             side.Controls.Add(head);
 
-            var flow = new FlowLayoutPanel();
-            flow.Location = new Point(0, 68);
-            flow.Size = new Size(212, ClientSize.Height - 68);
+            Label menuCaption = new Label();
+            menuCaption.Text = Loc.T("НАСТРОЙКИ");
+            menuCaption.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+            menuCaption.ForeColor = DIM;
+            menuCaption.BackColor = SIDE;
+            menuCaption.AutoSize = true;
+            menuCaption.Location = new Point(22, 126);
+            side.Controls.Add(menuCaption);
+
+            FlowLayoutPanel flow = new FlowLayoutPanel();
+            flow.Location = new Point(0, 150);
+            flow.Size = new Size(SIDEBAR_WIDTH, ClientSize.Height - 150);
             flow.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             flow.FlowDirection = FlowDirection.TopDown;
             flow.WrapContents = false;
-            flow.AutoScroll = false;
+            flow.AutoScroll = true;
             flow.BackColor = SIDE;
-            flow.Padding = new Padding(10, 10, 10, 10);
+            flow.Padding = new Padding(12, 8, 12, 14);
             side.Controls.Add(flow);
 
-            string[] names = { "Позиция", "Вид панели", "Шрифт", "Стиль", "Цвет", "Диагностика", "О системе", "О программе" };
-            int[] icons = { 0, 1, 3, 4, 6, 7, 8, 9 };
+            string[] names = { "Расположение", "Стилизация", "Диагностика", "О программе" };
+            int[] icons = { 0, 3, 7, 9 };
             nav = new Button[names.Length + 1];
+
             for (int i = 0; i < names.Length; i++)
             {
-                int idx = i;
-                var b = MakeNav(names[i], icons[i]);
-                b.Click += delegate { SelectPage(idx); };
-                flow.Controls.Add(b);
-                nav[i] = b;
+                int index = i;
+                NavButton button = (NavButton)MakeNav(names[i], icons[i]);
+                button.Click += delegate { SelectPage(index); };
+                flow.Controls.Add(button);
+                nav[i] = button;
             }
 
-            var sep = new Label();
-            sep.BackColor = SIDE;
-            sep.Size = new Size(192, 18);
-            flow.Controls.Add(sep);
+            Label separator = new Label();
+            separator.BackColor = SIDE_LINE;
+            separator.Size = new Size(190, 1);
+            separator.Margin = new Padding(4, 16, 4, 12);
+            flow.Controls.Add(separator);
 
-            // переключатель темы
-            var th = MakeNav(Light ? "Тёмная тема" : "Светлая тема", 4);
-            th.Click += delegate { ToggleTheme(); };
-            flow.Controls.Add(th);
+            NavButton themeButton = (NavButton)MakeNav(Light ? "Тёмная тема" : "Светлая тема", 4);
+            themeButton.Click += delegate { ToggleTheme(); };
+            flow.Controls.Add(themeButton);
 
-            var ex = MakeNav("Выход", 10);
-            ex.ForeColor = EXIT_C;
-            ex.Click += delegate { Application.Exit(); };
-            flow.Controls.Add(ex);
-            nav[names.Length] = ex;
+            NavButton exitButton = (NavButton)MakeNav("Выход", 10);
+            exitButton.ForeColor = EXIT_C;
+            exitButton.Click += delegate { Application.Exit(); };
+            flow.Controls.Add(exitButton);
+            nav[names.Length] = exitButton;
+
+            flow.Resize += delegate
+            {
+                int width = Math.Max(150, flow.ClientSize.Width - flow.Padding.Horizontal - 4);
+                foreach (Control control in flow.Controls)
+                    if (control is Button) control.Width = width;
+            };
 
             Controls.Add(side);
-
-            side.Paint += delegate(object s, PaintEventArgs e)
+            side.Paint += delegate(object sender, PaintEventArgs e)
             {
-                using (var pen = new Pen(SIDE_LINE))
+                using (Pen pen = new Pen(SIDE_LINE))
                     e.Graphics.DrawLine(pen, side.Width - 1, 0, side.Width - 1, side.Height);
             };
         }
 
         Button MakeNav(string text, int kind)
         {
-            var b = new NavButton();
-            b.Text = text;
-            b.Font = new Font("Segoe UI", 10f);
-            b.ForeColor = NAV_TEXT;
-            b.Size = new Size(192, 40);
-            b.Margin = new Padding(0, 3, 0, 3);
-            b.Cursor = Cursors.Hand;
-            b.Image = NavIcon(kind);
-            return b;
+            NavButton button = new NavButton();
+            button.Text = Loc.T(text);
+            button.Font = UI_FONT;
+            button.ForeColor = NAV_OFF;
+            button.Size = new Size(204, 46);
+            button.Margin = new Padding(0, 4, 0, 4);
+            button.Cursor = Cursors.Hand;
+            button.Image = NavIcon(kind);
+            return button;
         }
 
-        void SelectPage(int i)
+        void SelectPage(int index)
         {
-            sel = i;
-            for (int k = 0; k < nav.Length; k++)
+            if (page == null || nav == null || index < 0 || index >= page.Length) return;
+            sel = index;
+
+            for (int i = 0; i < nav.Length; i++)
             {
-                bool on = (k == i);
-                var nb = nav[k] as NavButton;
-                if (nb != null) { nb.Active = on; nb.Invalidate(); }
-                if (k == nav.Length - 1) nav[k].ForeColor = EXIT_C;
-                else nav[k].ForeColor = on ? TXT : NAV_OFF;
+                bool active = (i == index);
+                NavButton button = nav[i] as NavButton;
+                if (button != null)
+                {
+                    button.Active = active;
+                    button.Invalidate();
+                }
+                nav[i].ForeColor = (i == nav.Length - 1) ? EXIT_C : (active ? TXT : NAV_OFF);
             }
-            for (int k = 0; k < page.Length; k++) page[k].Visible = (k == i);
+
+            for (int i = 0; i < page.Length; i++)
+                page[i].Visible = (i == index);
         }
 
-        // ---------------- СТРАНИЦЫ ----------------
+        // ---------------- ОСНОВА СТРАНИЦ ----------------
         void BuildPages()
         {
             content = new Panel();
             content.BackColor = BG;
-            content.Location = new Point(212, 0);
-            content.Size = new Size(ClientSize.Width - 212, ClientSize.Height);
+            content.Location = new Point(SIDEBAR_WIDTH, 0);
+            content.Size = new Size(ClientSize.Width - SIDEBAR_WIDTH, ClientSize.Height);
             content.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(content);
 
-            page = new Panel[8];
+            page = new Panel[4];
             page[0] = BuildPos();
-            page[1] = BuildPanel();
-            page[2] = BuildFont();
-            page[3] = BuildStyle();
-            page[4] = BuildColor();
-            page[5] = BuildDiag();
-            page[6] = BuildSystem();
-            page[7] = BuildAbout();
-            for (int i = 0; i < 8; i++)
+            page[1] = BuildStyling();
+            page[2] = BuildDiag();
+            page[3] = BuildAbout();
+
+            for (int i = 0; i < page.Length; i++)
             {
                 page[i].Dock = DockStyle.Fill;
                 page[i].Visible = false;
             }
 
-            stat = new Label();
-            stat.ForeColor = DIM;
-            stat.BackColor = Color.Transparent;
-            stat.Font = new Font("Consolas", 9.5f, FontStyle.Bold);
-            stat.TextAlign = ContentAlignment.TopRight;
-            stat.AutoSize = false;
-            stat.Size = new Size(500, 22);
-            stat.Location = new Point(content.ClientSize.Width - 516, content.ClientSize.Height - 44);
-            stat.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
-            content.Controls.Add(stat);
-            stat.BringToFront();
         }
 
-        Panel NewPage(string title)
+        Panel NewPage(string title, string subtitle)
         {
-            var p = new Panel();
+            Panel p = new Panel();
             p.BackColor = BG;
-            var h = new Label();
-            h.Text = title;
-            h.Font = new Font("Segoe UI Semibold", 18f, FontStyle.Bold);
-            h.ForeColor = TXT;
-            h.BackColor = BG;
-            h.AutoSize = true;
-            h.Location = new Point(30, 24);
-            p.Controls.Add(h);
+
+            Label heading = new Label();
+            heading.Text = Loc.T(title);
+            heading.Font = HEADER_FONT;
+            heading.ForeColor = TXT;
+            heading.BackColor = BG;
+            heading.AutoSize = true;
+            heading.Location = new Point(30, 22);
+            p.Controls.Add(heading);
+
+            Label sub = new Label();
+            sub.Text = Loc.T(subtitle);
+            sub.Font = UI_FONT_SMALL;
+            sub.ForeColor = DIM;
+            sub.BackColor = BG;
+            sub.AutoSize = true;
+            sub.Location = new Point(33, 58);
+            p.Controls.Add(sub);
+
             content.Controls.Add(p);
             return p;
         }
 
-        // Создание кастомной кнопки выбора (скругленная)
-        GButton MakeOption(Panel p, string text, int x, int y, int w, int h, EventHandler onClick)
+        Panel NewScrollArea(Panel pagePanel, int top)
         {
-            var b = new GButton();
-            b.Text = text;
-            b.Size = new Size(w, h);
-            b.Location = new Point(x, y);
-            b.Font = new Font("Segoe UI Semibold", 10f);
-            b.Radius = 10;
-            b.Cursor = Cursors.Hand;
-            if (onClick != null) b.Click += onClick;
-            p.Controls.Add(b);
-            return b;
+            ScrollPanel scroll = new ScrollPanel();
+            scroll.BackColor = BG;
+            scroll.Location = new Point(24, top);
+            scroll.Size = new Size(Math.Max(620, ClientSize.Width - SIDEBAR_WIDTH - 48), Math.Max(300, ClientSize.Height - top - 24));
+            scroll.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            scroll.AutoScroll = true;
+            // страница в момент добавления ещё дефолтного размера (200x100) — anchor запомнил бы
+            // неверные дистанции и панель растянулась бы вместе со страницей в 1616x1470
+            pagePanel.Size = new Size(Math.Max(620, ClientSize.Width - SIDEBAR_WIDTH), Math.Max(300, ClientSize.Height));
+            pagePanel.Controls.Add(scroll);
+            return scroll;
         }
 
-        Label Note(Panel p, string text, int y)
+        CardPanel NewCard(Panel parent, int x, int y, int width, int height)
         {
-            var l = new Label();
-            l.Text = text;
-            l.ForeColor = DIM;
-            l.BackColor = PAGE;
-            l.AutoSize = true;
-            l.Location = new Point(28, y);
-            p.Controls.Add(l);
-            return l;
+            CardPanel card = new CardPanel();
+            card.Location = new Point(x, y);
+            card.Size = new Size(width, height);
+            card.BackColor = PAGE;
+            parent.Controls.Add(card);
+            return card;
         }
 
-        Label Sec(Panel p, string text, int y)
+        GButton MakeOption(Panel parent, string text, int x, int y, int width, int height, EventHandler onClick)
         {
-            var l = new Label();
-            l.Text = text;
-            l.ForeColor = DIM;
-            l.BackColor = PAGE;
-            l.Font = new Font("Segoe UI Semibold", 10f, FontStyle.Bold);
-            l.AutoSize = true;
-            l.Location = new Point(28, y);
-            p.Controls.Add(l);
-            return l;
+            GButton button = new GButton();
+            button.Text = Loc.T(text);
+            button.Size = new Size(width, height);
+            button.Location = new Point(x, y);
+            button.Font = UI_FONT;
+            button.Radius = 11;
+            button.Cursor = Cursors.Hand;
+            if (onClick != null) button.Click += onClick;
+            parent.Controls.Add(button);
+            return button;
         }
 
-        static void AddCard(Panel p, int x, int y, int w, int h)
+        Label Note(Panel parent, string text, int y, int x = 28, int width = 560)
         {
-            p.Paint += delegate(object s, PaintEventArgs e)
-            {
-                Graphics g = e.Graphics;
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                Rectangle r = new Rectangle(x, y, w - 1, h - 1);
-                using (var path = Rounding.Rect(r, 16))
-                {
-                    using (var br = new LinearGradientBrush(r, CARD_T, CARD_B, 90f))
-                        g.FillPath(br, path);
-                    using (var pen = new Pen(CARD_EDGE, 1f))
-                        g.DrawPath(pen, path);
-                    using (var shine = new Pen(CARD_SHINE, 1f))
-                        g.DrawLine(shine, x + 17, y + 1, x + w - 18, y + 1);
-                }
-            };
+            Label label = new Label();
+            label.Text = Loc.T(text);
+            label.ForeColor = DIM;
+            label.BackColor = Color.Transparent;
+            label.Font = UI_FONT_SMALL;
+            label.AutoSize = false;
+            label.Size = new Size(width, 24);
+            label.Location = new Point(x, y);
+            parent.Controls.Add(label);
+            return label;
         }
 
+        Label Sec(Panel parent, string text, int y, int x = 28)
+        {
+            Label label = new Label();
+            label.Text = Loc.T(text);
+            label.ForeColor = TXT;
+            label.BackColor = Color.Transparent;
+            label.Font = SECTION_FONT;
+            label.AutoSize = true;
+            label.Location = new Point(x, y);
+            parent.Controls.Add(label);
+            return label;
+        }
+
+        void Div(Panel parent, int y, int width)
+        {
+            Panel line = new Panel();
+            line.BackColor = CARD_EDGE;
+            line.Size = new Size(width, 1);
+            line.Location = new Point(24, y);
+            parent.Controls.Add(line);
+        }
+
+        // ---------------- СТРАНИЦА 1: РАСПОЛОЖЕНИЕ ----------------
         Panel BuildPos()
         {
-            var p = NewPage("Позиция на экране");
+            Panel p = NewPage("Расположение на экране", "Выберите место, в котором оверлей будет отображаться поверх окон");
+            Panel scroll = NewScrollArea(p, 88);
+            int cardWidth = Math.Max(650, scroll.ClientSize.Width - 16);
+            CardPanel card = NewCard(scroll, 4, 4, cardWidth, 438);
+
+            Sec(card, "Положение панели", 24);
+            int buttonWidth = (cardWidth - 76) / 2;
+            string[] positions = OverlayForm.PosTitles();
             for (int i = 0; i < 8; i++)
             {
-                int idx = i;
-                int col = i / 4, row = i % 4;
-                posB[i] = MakeOption(p, OverlayForm.PosTitles()[i], 32 + col * 250, 82 + row * 38, 210, 32,
-                    delegate { if (sync) return; app.ApplyCorner(idx); app.SaveSettings(); RefreshUi(); });
+                int index = i;
+                int col = i / 4;
+                int row = i % 4;
+                posB[i] = MakeOption(card, positions[i], 26 + col * (buttonWidth + 14), 58 + row * 48, buttonWidth, 38,
+                    delegate
+                    {
+                        if (sync) return;
+                        app.ApplyCorner(index);
+                        app.SaveSettings();
+                        RefreshUi();
+                    });
             }
-            Note(p, "Где панель находится поверх других окон", 82 + 4 * 38 + 10);
-            AddCard(p, 18, 62, 650, 204);
-            return p;
-        }
 
-        Panel BuildPanel()
-        {
-            var p = NewPage("Вид панели");
+            Note(card, "Положение можно изменить в любой момент — настройка применяется сразу", 260, 28, cardWidth - 60);
+            Div(card, 294, cardWidth - 52);
 
-            Sec(p, "Раскладка", 76);
-            string[] lays = { "В столбик", "В строку" };
+            Sec(card, "Расположение показателей", 316);
+            string[] layouts = { "В столбик", "В строку" };
+            int layoutWidth = (cardWidth - 76) / 2;
             for (int i = 0; i < 2; i++)
             {
-                int idx = i;
-                layB[i] = MakeOption(p, lays[i], 32, 108 + i * 36, 210, 32,
-                    delegate { if (sync) return; app.SetLayout(idx); RefreshUi(); });
+                int index = i;
+                layB[i] = MakeOption(card, layouts[i], 26 + i * (layoutWidth + 14), 350, layoutWidth, 40,
+                    delegate
+                    {
+                        if (sync) return;
+                        app.SetLayout(index);
+                        RefreshUi();
+                    });
             }
 
-            Sec(p, "Размер", 178);
-            string[] sn = { "Мелкая", "Обычная", "Крупная", "Очень крупная" };
-            for (int i = 0; i < 4; i++)
-            {
-                int idx = i;
-                sizB[i] = MakeOption(p, sn[i], 32 + i * 145, 214, 135, 32,
-                    delegate { if (sync) return; app.SetScaleIdx(idx); RefreshUi(); });
-            }
-
-            Sec(p, "Строки", 254);
-            string[] ln = { "FPS", "GPU", "CPU", "RAM" };
-            for (int i = 0; i < 4; i++)
-            {
-                int idx = i;
-                linB[i] = MakeOption(p, ln[i], 32 + i * 100, 294, 85, 32,
-                    delegate { if (sync) return; app.SetLine(idx, !app.CfgLine(idx)); RefreshUi(); });
-            }
-
-            Note(p, "Нельзя выключить все строки сразу", 334);
-            AddCard(p, 18, 62, 650, 300);
             return p;
         }
 
-        Panel BuildFont()
+        // ---------------- СТРАНИЦА 2: СТИЛИЗАЦИЯ ----------------
+        Panel BuildStyling()
         {
-            var p = NewPage("Шрифт");
-            var avail = new List<string>();
-            foreach (string f in OverlayForm.FontNames())
-                if (OverlayForm.FontExists(f)) avail.Add(f);
+            Panel p = NewPage("Стилизация", "Настройте внешний вид, состав и читаемость панели FRAMEX");
+            Panel scroll = NewScrollArea(p, 88);
+            int cardWidth = Math.Max(650, scroll.ClientSize.Width - 16);
+            string[] lines = { "FPS", "GPU", "CPU", "RAM" };
+
+            // Основные настройки панели
+            CardPanel displayCard = NewCard(scroll, 4, 4, cardWidth, 252);
+            Sec(displayCard, "Размер панели", 22);
+            string[] sizes = { "Мелкая", "Обычная", "Крупная", "Очень крупная" };
+            int sizeGap = 10;
+            int sizeWidth = (cardWidth - 76 - sizeGap * 3) / 4;
+            for (int i = 0; i < 4; i++)
+            {
+                int index = i;
+                sizB[i] = MakeOption(displayCard, sizes[i], 26 + i * (sizeWidth + sizeGap), 54, sizeWidth, 36,
+                    delegate
+                    {
+                        if (sync) return;
+                        app.SetScaleIdx(index);
+                        RefreshUi();
+                    });
+            }
+
+            Sec(displayCard, "Отображаемые показатели", 108);
+            int lineWidth = (cardWidth - 76 - sizeGap * 3) / 4;
+            for (int i = 0; i < 4; i++)
+            {
+                int index = i;
+                linB[i] = MakeOption(displayCard, lines[i], 26 + i * (lineWidth + sizeGap), 140, lineWidth, 36,
+                    delegate
+                    {
+                        if (sync) return;
+                        app.SetLine(index, !app.CfgLine(index));
+                        RefreshUi();
+                    });
+            }
+
+            brandBtn = MakeOption(displayCard, "Надпись FRAMEX", 26, 188, (cardWidth - 88) / 2, 34,
+                delegate
+                {
+                    if (sync) return;
+                    app.SetShowBrand(!app.CfgShowBrand());
+                    RefreshUi();
+                });
+            graphBtn = MakeOption(displayCard, "График FPS", 38 + (cardWidth - 88) / 2, 188, (cardWidth - 88) / 2, 34,
+                delegate
+                {
+                    if (sync) return;
+                    app.SetShowGraph(!app.CfgShowGraph());
+                    RefreshUi();
+                });
+            Note(displayCard, "Должна оставаться включённой хотя бы одна строка показателей", 222, 28, cardWidth - 56);
+
+            // Шрифты и визуальные стили
+            List<string> availableFonts = new List<string>();
+            foreach (string fontName in OverlayForm.FontNames())
+                if (OverlayForm.FontExists(fontName)) availableFonts.Add(fontName);
             fonB.Clear();
-            for (int i = 0; i < avail.Count; i++)
-            {
-                string fname = avail[i];
-                int col = i % 2, row = i / 2;
-                var b = MakeOption(p, fname, 28 + col * 260, 76 + row * 36, 230, 32,
-                    delegate { if (sync) return; app.SetFontName(fname); RefreshUi(); });
-                b.Font = new Font(fname, 10f, FontStyle.Bold);
-                b.Tag = fname;
-                fonB.Add(b);
-            }
-            Note(p, "Доступные моноширинные шрифты системы", 76 + ((avail.Count + 1) / 2) * 36 + 8);
-            AddCard(p, 18, 62, 650, ((avail.Count + 1) / 2) * 38 + 82);
-            return p;
-        }
+            int fontRows = (availableFonts.Count + 2) / 3;
+            int fontCardHeight = 240 + fontRows * 42;
+            int fontCardY = 270;
+            CardPanel fontCard = NewCard(scroll, 4, fontCardY, cardWidth, fontCardHeight);
+            Sec(fontCard, "Шрифт", 22);
 
-        Panel BuildStyle()
-        {
-            var p = NewPage("Стиль панели");
-            string[] st = { "По умолчанию", "Без фона", "Стекло", "Неон", "Классика" };
+            int fontGap = 12;
+            int fontButtonWidth = (cardWidth - 76 - fontGap * 2) / 3;
+            for (int i = 0; i < availableFonts.Count; i++)
+            {
+                string fontName = availableFonts[i];
+                int col = i % 3;
+                int row = i / 3;
+                GButton button = MakeOption(fontCard, fontName, 26 + col * (fontButtonWidth + fontGap), 54 + row * 42,
+                    fontButtonWidth, 34,
+                    delegate
+                    {
+                        if (sync) return;
+                        app.SetFontName(fontName);
+                        RefreshUi();
+                    });
+                try { button.Font = new Font(fontName, 10f, FontStyle.Regular); }
+                catch (Exception) { button.Font = UI_FONT; }
+                button.Tag = fontName;
+                fonB.Add(button);
+            }
+
+            int styleY = 62 + fontRows * 42 + 14;
+            Note(fontCard, "Доступные моноширинные шрифты системы", styleY - 5, 28, cardWidth - 56);
+            Div(fontCard, styleY + 24, cardWidth - 52);
+            Sec(fontCard, "Стиль оформления", styleY + 42);
+            string[] styles = { "По умолчанию", "Без фона", "Минимал", "Стекло", "Классика" };
+            int styleGap = 8;
+            int styleWidth = (cardWidth - 76 - styleGap * 4) / 5;
             for (int i = 0; i < 5; i++)
             {
-                int idx = i;
-                styB[i] = MakeOption(p, st[i], 28, 76 + i * 40, 230, 32,
-                    delegate { if (sync) return; app.SetStyle(idx); RefreshUi(); });
+                int index = i;
+                styB[i] = MakeOption(fontCard, styles[i], 26 + i * (styleWidth + styleGap), styleY + 72,
+                    styleWidth, 36,
+                    delegate
+                    {
+                        if (sync) return;
+                        app.SetStyle(index);
+                        RefreshUi();
+                    });
             }
-            Note(p, "Визуальное оформление фона и рамки", 76 + 5 * 40 + 8);
-            AddCard(p, 18, 62, 650, 260);
-            return p;
-        }
+            Note(fontCard, "Стиль меняет оформление фона и рамки оверлея", styleY + 114, 28, cardWidth - 56);
 
-        Panel BuildColor()
-        {
-            var p = NewPage("Цвет каждой строки");
-            string[] ln = { "FPS", "GPU", "CPU", "RAM" };
+            // Цвет и прозрачность
+            int colorCardY = fontCardY + fontCardHeight + 18;
+            CardPanel colorCard = NewCard(scroll, 4, colorCardY, cardWidth, 326);
+            Sec(colorCard, "Цвет показателей", 22);
+            int colorWidth = (cardWidth - 76 - sizeGap * 3) / 4;
             for (int i = 0; i < 4; i++)
             {
-                int idx = i;
-                int col = i % 2, row = i / 2;
-                colB[i] = MakeOption(p, ln[idx], 28 + col * 175, 76 + row * 52, 150, 38,
-                    delegate { app.PickColor(idx); RefreshUi(); });
+                int index = i;
+                colB[i] = MakeOption(colorCard, lines[i], 26 + i * (colorWidth + sizeGap), 54, colorWidth, 36,
+                    delegate
+                    {
+                        app.PickColor(index);
+                        RefreshUi();
+                    });
             }
 
-            var reset = MakeOption(p, "Сбросить (по стилю)", 28, 76 + 2 * 52 + 14, 180, 34,
-                delegate { app.ResetColors(); RefreshUi(); });
+            GButton reset = MakeOption(colorCard, "Сбросить цвета", 26, 102, 190, 34,
+                delegate
+                {
+                    app.ResetColors();
+                    RefreshUi();
+                });
             reset.ForeColor = DIM;
+            Div(colorCard, 152, cardWidth - 52);
+            Sec(colorCard, "Прозрачность строк", 170);
 
-            AddCard(p, 18, 62, 650, 194);
+            for (int i = 0; i < 4; i++)
+            {
+                int index = i;
+                int y = 202 + i * 27;
+
+                Label label = new Label();
+                label.Text = Loc.T(lines[i]);
+                label.ForeColor = TXT;
+                label.BackColor = Color.Transparent;
+                label.Font = UI_FONT_SMALL;
+                label.AutoSize = false;
+                label.TextAlign = ContentAlignment.MiddleLeft;
+                label.Size = new Size(42, 24);
+                label.Location = new Point(28, y);
+                colorCard.Controls.Add(label);
+
+                TrackBar track = new TrackBar();
+                track.Minimum = 0;
+                track.Maximum = 255;
+                track.Value = Math.Max(0, Math.Min(255, app.CfgLineAlpha(i)));
+                track.TickStyle = TickStyle.None;
+                track.AutoSize = false;
+                track.Size = new Size(Math.Max(180, Math.Min(430, cardWidth - 190)), 26);
+                track.Location = new Point(78, y - 2);
+                track.BackColor = PAGE;
+                track.ForeColor = SILVER;
+                alphaTr[i] = track;
+                colorCard.Controls.Add(track);
+
+                Label value = new Label();
+                value.ForeColor = DIM;
+                value.BackColor = Color.Transparent;
+                value.Font = new Font("Consolas", 9.5f, FontStyle.Bold);
+                value.AutoSize = false;
+                value.TextAlign = ContentAlignment.MiddleRight;
+                value.Size = new Size(62, 24);
+                value.Location = new Point(cardWidth - 92, y);
+                value.Text = AlphaText(track.Value);
+                alphaVal[i] = value;
+                colorCard.Controls.Add(value);
+
+                track.ValueChanged += delegate
+                {
+                    if (sync) return;
+                    app.SetLineAlpha(index, track.Value);
+                    value.Text = AlphaText(track.Value);
+                };
+            }
+
+            scroll.AutoScrollMinSize = new Size(cardWidth + 12, colorCardY + colorCard.Height + 12);
             return p;
         }
 
+        static string AlphaText(int value)
+        {
+            return (value * 100 / 255) + "%";
+        }
+
+        // ---------------- СТРАНИЦА 3: ДИАГНОСТИКА ----------------
         Panel BuildDiag()
         {
-            var p = NewPage("Диагностика");
+            Panel p = NewPage("Диагностика", "Состояние FRAMEX, источники FPS и диагностические инструменты");
+            Panel scroll = NewScrollArea(p, 88);
+            int cardWidth = Math.Max(650, scroll.ClientSize.Width - 16);
+            CardPanel card = NewCard(scroll, 4, 4, cardWidth, 516);
 
-            rtssBtn = MakeOption(p, "Режим RTSS (RivaTuner)", 28, 68, 230, 32,
-                delegate { if (sync) return; app.SetFpsRtss(!app.CfgFpsRtss()); RefreshUi(); });
-            
-            Note(p, "PresentMon — по умолчанию.", 108);
-            
-            diagText = new Label();
-            diagText.ForeColor = TXT;
-            diagText.BackColor = PAGE;
-            diagText.Font = new Font("Consolas", 10.5f, FontStyle.Bold);
-            diagText.AutoSize = false;
-            diagText.Location = new Point(28, 136);
-            diagText.Size = new Size(520, 130);
-            p.Controls.Add(diagText);
+            Sec(card, "Источник данных FPS", 24);
+            rtssBtn = MakeOption(card, "Режим RTSS (RivaTuner)", 26, 58, 280, 38,
+                delegate
+                {
+                    if (sync) return;
+                    app.SetFpsRtss(!app.CfgFpsRtss());
+                    RefreshUi();
+                });
+            Note(card, "PresentMon используется по умолчанию", 104, 28, cardWidth - 56);
+            Div(card, 136, cardWidth - 52);
 
-            int by = 136 + 130 + 16;
-
-            var bLog = MakeOption(p, "Открыть лог", 28, by, 150, 36,
-                delegate { OverlayForm.OpenLog(); });
-
-            GButton bCopy = null;
-            bCopy = MakeOption(p, "Копировать отчёт", 196, by, 180, 36,
-                delegate {
-                    try {
-                        Clipboard.SetText("FRAMEX — диагностика\r\n" + string.Join("\r\n", OverlayForm.DiagLines()));
-                        bCopy.Text = "Скопировано";
-                    } catch (Exception) { }
+            Sec(card, "Дополнительный режим", 154);
+            injectBtn = MakeOption(card, "Инъекция для эксклюзивного fullscreen", 26, 188, 360, 38,
+                delegate
+                {
+                    if (sync) return;
+                    app.SetInject(!app.CfgInject());
+                    RefreshUi();
                 });
 
-            AddCard(p, 18, 58, 650, 288);
+            Label warning = new Label();
+            warning.Text = Loc.T("Внимание: DLL вводится в игру для отрисовки поверх эксклюзивного fullscreen. Возможны конфликты с античитом. Используйте только в одиночных или играх без античита. По умолчанию выключено.");
+            warning.ForeColor = Light ? Color.FromArgb(165, 104, 36) : Color.FromArgb(224, 168, 92);
+            warning.BackColor = Color.Transparent;
+            warning.Font = UI_FONT_SMALL;
+            warning.AutoSize = false;
+            warning.Size = new Size(cardWidth - 58, 48);
+            warning.Location = new Point(28, 236);
+            card.Controls.Add(warning);
+            Div(card, 294, cardWidth - 52);
+
+            Sec(card, "Отчёт диагностики", 312);
+            diagText = new TextBox();
+            diagText.Multiline = true;
+            diagText.ReadOnly = true;
+            diagText.BorderStyle = BorderStyle.None;
+            diagText.BackColor = INPUT_BG;
+            diagText.ForeColor = TXT;
+            diagText.Font = new Font("Consolas", 10f, FontStyle.Regular);
+            diagText.ScrollBars = ScrollBars.None;
+            diagText.WordWrap = false;
+            diagText.Location = new Point(26, 344);
+            diagText.Size = new Size(cardWidth - 52, 108);   // хватает на все строки без скроллбара
+            diagText.Text = string.Join(Environment.NewLine, OverlayForm.DiagLines());
+            card.Controls.Add(diagText);
+
+            int actionY = 466;
+            int actionGap = 10;
+            int actionWidth = (cardWidth - 76 - actionGap * 2) / 3;
+            MakeOption(card, "Открыть лог", 26, actionY, actionWidth, 34,
+                delegate { OverlayForm.OpenLog(); });
+            MakeOption(card, "Очистить лог", 26 + actionWidth + actionGap, actionY, actionWidth, 34,
+                delegate { OverlayForm.ClearLog(); });
+            GButton copyButton = null;
+            copyButton = MakeOption(card, "Копировать отчёт", 26 + (actionWidth + actionGap) * 2, actionY, actionWidth, 34,
+                delegate
+                {
+                    try
+                    {
+                        Clipboard.SetText(Loc.T("FRAMEX — диагностика") + Environment.NewLine +
+                            string.Join(Environment.NewLine, OverlayForm.DiagLines()));
+                        copyButton.Text = Loc.T("Скопировано");
+                    }
+                    catch (Exception) { }
+                });
+
             return p;
         }
 
-        Panel BuildSystem()
+        // ---------------- СТРАНИЦА 4: О ПРОГРАММЕ ----------------
+        Panel BuildAbout()
         {
-            var p = NewPage("О системе");
+            Panel p = NewPage("О программе", "Информация о приложении, языке интерфейса и компьютере");
+            Panel scroll = NewScrollArea(p, 88);
+            int cardWidth = Math.Max(650, scroll.ClientSize.Width - 16);
+            CardPanel card = NewCard(scroll, 4, 4, cardWidth, 506);
+
+            Label description = new Label();
+            description.Text = Loc.T("FRAMEX — оверлей-мониторинг поверх всех окон.\r\nFPS, GPU, CPU, RAM и температуры всегда на виду.");
+            description.ForeColor = TXT;
+            description.BackColor = Color.Transparent;
+            description.Font = UI_FONT;
+            description.AutoSize = false;
+            description.Size = new Size(cardWidth - 58, 48);
+            description.Location = new Point(28, 24);
+            card.Controls.Add(description);
+
+            Label version = new Label();
+            version.Text = Loc.T("Версия 1.2");
+            version.ForeColor = DIM;
+            version.BackColor = Color.Transparent;
+            version.AutoSize = true;
+            version.Location = new Point(28, 78);
+            card.Controls.Add(version);
+
+            LinkLabel link = new LinkLabel();
+            link.Text = "github.com/c9rse/FRAMEX";
+            link.BackColor = Color.Transparent;
+            link.ForeColor = SILVER;
+            link.LinkColor = SILVER;
+            link.VisitedLinkColor = SILVER;
+            link.ActiveLinkColor = TXT;
+            link.AutoSize = true;
+            link.Location = new Point(28, 106);
+            link.LinkArea = new LinkArea(0, link.Text.Length);
+            link.LinkClicked += delegate
+            {
+                try { Process.Start("https://github.com/c9rse/FRAMEX"); }
+                catch (Exception) { }
+            };
+            card.Controls.Add(link);
+
+            Div(card, 140, cardWidth - 52);
+            Sec(card, "Язык интерфейса", 158);
+            string[] codes = { "ru", "en", "fr", "zh" };
+            string[] languages = { "Русский", "English", "Français", "中文" };
+            int langGap = 10;
+            int langWidth = (cardWidth - 76 - langGap * 3) / 4;
+            for (int i = 0; i < 4; i++)
+            {
+                string code = codes[i];
+                langB[i] = MakeOption(card, languages[i], 26 + i * (langWidth + langGap), 190, langWidth, 36,
+                    delegate
+                    {
+                        if (sync) return;
+                        SetLang(code);
+                    });
+            }
+            Note(card, "Смена языка применяется сразу", 234, 28, cardWidth - 56);
+            Div(card, 266, cardWidth - 52);
+
+            Sec(card, "Сведения о системе", 284);
             sysBox = new TextBox();
             sysBox.Multiline = true;
             sysBox.ReadOnly = true;
             sysBox.BorderStyle = BorderStyle.None;
-            sysBox.BackColor = PAGE;
+            sysBox.BackColor = INPUT_BG;
             sysBox.ForeColor = TXT;
-            sysBox.Font = new Font("Consolas", 11f);
-            sysBox.Location = new Point(28, 76);
-            sysBox.Size = new Size(540, 126);
+            sysBox.Font = new Font("Consolas", 10f, FontStyle.Regular);
+            sysBox.ScrollBars = ScrollBars.None;
+            sysBox.WordWrap = false;
+            sysBox.Location = new Point(26, 318);
+            sysBox.Size = new Size(cardWidth - 52, 164);
             sysBox.Text = SysInfo.Text();
-            p.Controls.Add(sysBox);
-            AddCard(p, 18, 64, 650, 172);
+            card.Controls.Add(sysBox);
+
             return p;
         }
 
-        Panel BuildAbout()
-        {
-            var p = NewPage("О программе");
-            var t = new Label();
-            t.Text = "FRAMEX — оверлей-мониторинг поверх всех окон.\r\nFPS, GPU, CPU, RAM и температуры всегда на виду.";
-            t.ForeColor = TXT; t.BackColor = PAGE; t.AutoSize = true; t.Location = new Point(28, 76);
-            p.Controls.Add(t);
-
-            var v = new Label();
-            v.Text = "Версия 1.1"; v.ForeColor = DIM; v.BackColor = PAGE; v.AutoSize = true; v.Location = new Point(28, 130);
-            p.Controls.Add(v);
-
-            var link = new LinkLabel();
-            link.Text = "github.com/c9rse/FRAMEX";
-            link.BackColor = PAGE; link.ForeColor = SILVER; link.LinkColor = SILVER;
-            link.VisitedLinkColor = SILVER; link.ActiveLinkColor = TXT;
-            link.AutoSize = true; link.Location = new Point(28, 164);
-            link.LinkArea = new LinkArea(0, link.Text.Length);
-            link.LinkClicked += delegate { try { Process.Start("https://github.com/c9rse/FRAMEX"); } catch { } };
-            p.Controls.Add(link);
-
-            AddCard(p, 18, 62, 650, 160);
-            return p;
-        }
-
+        // ---------------- ОБНОВЛЕНИЕ СОСТОЯНИЙ ----------------
         public void RefreshUi()
         {
             if (app == null || page == null) return;
             sync = true;
             try
             {
-                // Обновление активных состояний для кастомных кнопок
-                for (int i = 0; i < 8; i++) posB[i].Active = (app.CfgCorner() == i);
-                for (int i = 0; i < 2; i++) layB[i].Active = ((app.CfgHorizontal() ? 1 : 0) == i);
-                for (int i = 0; i < 4; i++) sizB[i].Active = (app.CfgScale() == i);
-                for (int i = 0; i < fonB.Count; i++) fonB[i].Active = ((fonB[i].Tag as string) == app.CfgFont());
-                for (int i = 0; i < 5; i++) styB[i].Active = (app.CfgStyle() == i);
-                for (int i = 0; i < 4; i++) linB[i].Active = app.CfgLine(i);
-                for (int i = 0; i < 4; i++)
-                {
-                    Color c = app.CfgColorPicked(i) ? app.CfgLineColor(i) : app.CfgTextColor(i);
-                    colB[i].BackColor = c;
-                    double lum = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B;
-                    colB[i].ForeColor = lum > 140 ? Color.Black : Color.White;
-                }
-                if (rtssBtn != null) rtssBtn.Active = app.CfgFpsRtss();
+                for (int i = 0; i < posB.Length; i++)
+                    if (posB[i] != null) posB[i].Active = (app.CfgCorner() == i);
 
-                // Перерисовываем все кнопки, чтобы обновился их вид
-                for (int i = 0; i < 8; i++) posB[i].Invalidate();
-                for (int i = 0; i < 2; i++) layB[i].Invalidate();
-                for (int i = 0; i < 4; i++) sizB[i].Invalidate();
+                for (int i = 0; i < layB.Length; i++)
+                    if (layB[i] != null) layB[i].Active = ((app.CfgHorizontal() ? 1 : 0) == i);
+
+                for (int i = 0; i < sizB.Length; i++)
+                    if (sizB[i] != null) sizB[i].Active = (app.CfgScale() == i);
+
+                for (int i = 0; i < fonB.Count; i++)
+                    fonB[i].Active = ((fonB[i].Tag as string) == app.CfgFont());
+
+                for (int i = 0; i < styB.Length; i++)
+                    if (styB[i] != null) styB[i].Active = (app.CfgStyle() == i);
+
+                for (int i = 0; i < linB.Length; i++)
+                    if (linB[i] != null) linB[i].Active = app.CfgLine(i);
+
+                for (int i = 0; i < colB.Length; i++)
+                {
+                    if (colB[i] == null) continue;
+                    Color color = app.CfgColorPicked(i) ? app.CfgLineColor(i) : app.CfgTextColor(i);
+                    colB[i].BackColor = color;
+                    colB[i].Active = false;
+                    double luminance = 0.299 * color.R + 0.587 * color.G + 0.114 * color.B;
+                    colB[i].ForeColor = luminance > 140 ? Color.Black : Color.White;
+                }
+
+                if (rtssBtn != null) rtssBtn.Active = app.CfgFpsRtss();
+                if (injectBtn != null) injectBtn.Active = app.CfgInject();
+                if (brandBtn != null) brandBtn.Active = app.CfgShowBrand();
+                if (graphBtn != null) graphBtn.Active = app.CfgShowGraph();
+
+                string[] codes = { "ru", "en", "fr", "zh" };
+                for (int i = 0; i < langB.Length; i++)
+                    if (langB[i] != null) langB[i].Active = (codes[i] == Loc.Lang);
+
+                for (int i = 0; i < alphaTr.Length; i++)
+                {
+                    if (alphaTr[i] == null) continue;
+                    int alpha = Math.Max(alphaTr[i].Minimum, Math.Min(alphaTr[i].Maximum, app.CfgLineAlpha(i)));
+                    if (alphaTr[i].Value != alpha) alphaTr[i].Value = alpha;
+                    if (alphaVal[i] != null) alphaVal[i].Text = AlphaText(alpha);
+                }
+
+                InvalidateButtons(posB);
+                InvalidateButtons(layB);
+                InvalidateButtons(sizB);
+                InvalidateButtons(styB);
+                InvalidateButtons(linB);
+                InvalidateButtons(colB);
+                InvalidateButtons(langB);
                 for (int i = 0; i < fonB.Count; i++) fonB[i].Invalidate();
-                for (int i = 0; i < 5; i++) styB[i].Invalidate();
-                for (int i = 0; i < 4; i++) linB[i].Invalidate();
                 if (rtssBtn != null) rtssBtn.Invalidate();
+                if (injectBtn != null) injectBtn.Invalidate();
+                if (brandBtn != null) brandBtn.Invalidate();
+                if (graphBtn != null) graphBtn.Invalidate();
             }
-            finally { sync = false; }
+            finally
+            {
+                sync = false;
+            }
+        }
+
+        static void InvalidateButtons(GButton[] buttons)
+        {
+            for (int i = 0; i < buttons.Length; i++)
+                if (buttons[i] != null) buttons[i].Invalidate();
         }
 
         static Bitmap NavIcon(int kind)
         {
-            var bmp = new Bitmap(16, 16);
-            using (var g = Graphics.FromImage(bmp))
+            Bitmap bitmap = new Bitmap(18, 18);
+            using (Graphics g = Graphics.FromImage(bitmap))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                Color c = ICON_C;
-                using (var pen = new Pen(c, 1.4f))
-                using (var brush = new SolidBrush(c))
+                Color color = ICON_C;
+                using (Pen pen = new Pen(color, 1.45f))
+                using (SolidBrush brush = new SolidBrush(color))
                 {
                     switch (kind)
                     {
-                        case 0: g.DrawRectangle(pen, 1.5f, 1.5f, 13, 13); g.FillRectangle(brush, 3, 3, 5, 5); break;
-                        case 1: g.FillRectangle(brush, 2, 3, 12, 4); g.FillRectangle(brush, 2, 9, 12, 4); break;
-                        case 2: g.DrawRectangle(pen, 1.5f, 6.5f, 6, 6); g.DrawRectangle(pen, 7.5f, 1.5f, 7, 7); break;
-                        case 3: using (var f = new Font("Segoe UI", 9f, FontStyle.Bold)) g.DrawString("A", f, brush, 2, 0); break;
-                        case 4: g.DrawEllipse(pen, 2, 2, 11, 11); g.FillPie(brush, 2, 2, 11, 11, -90, 180); break;
-                        case 5: g.FillRectangle(brush, 2, 3, 12, 2); g.FillRectangle(brush, 2, 7, 12, 2); g.FillRectangle(brush, 2, 11, 12, 2); break;
-                        case 6: g.FillEllipse(brush, 3, 3, 10, 10); break;
-                        case 7: case 9: g.DrawEllipse(pen, 1.5f, 1.5f, 13, 13); using (var f = new Font("Segoe UI", 8f, FontStyle.Bold)) g.DrawString("i", f, brush, 5, 0); break;
-                        case 8: g.DrawRectangle(pen, 1.5f, 2.5f, 13, 9); g.FillRectangle(brush, 6, 12.5f, 4, 2); g.FillRectangle(brush, 4.5f, 14f, 7, 1.5f); break;
-                        default: g.DrawLine(pen, 2, 8, 12, 8); g.DrawLine(pen, 8, 4, 12, 8); g.DrawLine(pen, 8, 12, 12, 8); break;
+                        case 0:
+                            g.DrawRectangle(pen, 2, 2, 13, 13);
+                            g.FillRectangle(brush, 4, 4, 5, 5);
+                            break;
+                        case 1:
+                            g.FillRectangle(brush, 2, 3, 13, 4);
+                            g.FillRectangle(brush, 2, 10, 13, 4);
+                            break;
+                        case 3:
+                            using (Font f = new Font("Segoe UI", 10f, FontStyle.Bold))
+                                g.DrawString("A", f, brush, 2, 0);
+                            break;
+                        case 4:
+                            g.DrawEllipse(pen, 2, 2, 13, 13);
+                            g.DrawLine(pen, 8.5f, 4, 8.5f, 13);
+                            g.DrawLine(pen, 4, 8.5f, 13, 8.5f);
+                            break;
+                        case 7:
+                            g.DrawEllipse(pen, 2, 2, 13, 13);
+                            using (Font f = new Font("Segoe UI", 8f, FontStyle.Bold))
+                                g.DrawString("!", f, brush, 6, 2);
+                            break;
+                        case 9:
+                            g.DrawEllipse(pen, 2, 2, 13, 13);
+                            using (Font f = new Font("Segoe UI", 8f, FontStyle.Bold))
+                                g.DrawString("i", f, brush, 6, 2);
+                            break;
+                        default:
+                            g.DrawLine(pen, 3, 9, 14, 9);
+                            g.DrawLine(pen, 9, 4, 14, 9);
+                            g.DrawLine(pen, 9, 14, 14, 9);
+                            break;
                     }
                 }
             }
-            return bmp;
+            return bitmap;
         }
     }
 
-    // ------------------------------------------------------------------
-    //  Кнопка меню (без артефактов)
-    // ------------------------------------------------------------------
+    // ---------------- КНОПКИ БОКОВОГО МЕНЮ ----------------
     class NavButton : Button
     {
         public bool Active;
-        bool over, down;
-        // цвета темы (задаются MainWindow.ApplyPalette)
+        bool over;
+        bool down;
+
         public static Color BASE, HOVER, DOWN, A1, A2, BORDER, ACC1, ACC2;
 
         public static void SetPalette(bool light)
@@ -692,27 +1150,30 @@ namespace Framex
                 HOVER = Color.FromArgb(221, 224, 230);
                 DOWN = Color.FromArgb(213, 217, 224);
                 A1 = Color.FromArgb(255, 255, 255);
-                A2 = Color.FromArgb(237, 240, 245);
-                BORDER = Color.FromArgb(150, 155, 165);
-                ACC1 = Color.FromArgb(120, 150, 190);
-                ACC2 = Color.FromArgb(70, 105, 145);
+                A2 = Color.FromArgb(235, 238, 243);
+                BORDER = Color.FromArgb(155, 160, 170);
+                ACC1 = Color.FromArgb(90, 115, 150);
+                ACC2 = Color.FromArgb(150, 90, 115, 150);
             }
             else
             {
                 BASE = Color.FromArgb(12, 12, 14);
-                HOVER = Color.FromArgb(30, 30, 33);
-                DOWN = Color.FromArgb(22, 22, 24);
-                A1 = Color.FromArgb(65, 65, 70);
-                A2 = Color.FromArgb(45, 45, 50);
-                BORDER = Color.FromArgb(100, 100, 105);
-                ACC1 = Color.FromArgb(255, 255, 255);
-                ACC2 = Color.FromArgb(150, 255, 255, 255);
+                HOVER = Color.FromArgb(28, 28, 32);
+                DOWN = Color.FromArgb(22, 22, 25);
+                A1 = Color.FromArgb(57, 59, 65);
+                A2 = Color.FromArgb(37, 38, 43);
+                BORDER = Color.FromArgb(82, 85, 94);
+                ACC1 = Color.FromArgb(225, 230, 238);
+                ACC2 = Color.FromArgb(145, 225, 230, 238);
             }
         }
 
         public NavButton()
         {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
             BackColor = BASE;
         }
 
@@ -725,76 +1186,90 @@ namespace Framex
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-            
-            using (var back = new SolidBrush(BASE))
-                g.FillRectangle(back, 0, 0, Width, Height);
-                
-            using (var path = Rounding.Rect(r, 10))
+            Rectangle r = new Rectangle(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
+            using (SolidBrush back = new SolidBrush(BASE))
+                g.FillRectangle(back, ClientRectangle);
+
+            using (GraphicsPath path = Rounding.Rect(r, 11))
             {
                 if (Active)
                 {
-                    using (var br = new LinearGradientBrush(r, A1, A2, 20f)) g.FillPath(br, path);
-                    using (var pen = new Pen(BORDER)) g.DrawPath(pen, path);
-                    using (var accent = new LinearGradientBrush(new Rectangle(1, 7, 3, Height - 14), ACC1, ACC2, 90f))
-                        g.FillRectangle(accent, 1, 8, 3, Height - 16);
+                    using (LinearGradientBrush brush = new LinearGradientBrush(r, A1, A2, 90f))
+                        g.FillPath(brush, path);
+                    using (Pen border = new Pen(BORDER))
+                        g.DrawPath(border, path);
+                    Rectangle accentRect = new Rectangle(1, 9, 3, Math.Max(1, Height - 18));
+                    using (LinearGradientBrush accent = new LinearGradientBrush(accentRect, ACC1, ACC2, 90f))
+                        g.FillRectangle(accent, accentRect);
                 }
                 else
                 {
                     Color fill = down ? DOWN : (over ? HOVER : BASE);
-                    using (var br = new SolidBrush(fill)) g.FillPath(br, path);
+                    using (SolidBrush brush = new SolidBrush(fill))
+                        g.FillPath(brush, path);
                 }
             }
-            if (Image != null) g.DrawImage(Image, 10, (Height - 16) / 2, 16, 16);
-            TextRenderer.DrawText(g, Text, Font, new Rectangle(34, 0, Width - 40, Height), ForeColor, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+
+            if (Image != null)
+                g.DrawImage(Image, 12, (Height - 18) / 2, 18, 18);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(42, 0, Width - 50, Height), ForeColor,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
     }
 
-    // ------------------------------------------------------------------
-    //  Универсальная скругленная кнопка (без артефактов)
-    // ------------------------------------------------------------------
+    // ---------------- УНИВЕРСАЛЬНАЯ КНОПКА ----------------
     class GButton : Button
     {
-        public int Radius = 10;
-        private bool _active;
+        public int Radius = 11;
+        bool active;
+        bool over;
+        bool down;
+
         public bool Active
         {
-            get { return _active; }
-            set { if (_active != value) { _active = value; Invalidate(); } }
+            get { return active; }
+            set
+            {
+                if (active != value)
+                {
+                    active = value;
+                    Invalidate();
+                }
+            }
         }
 
-        bool over, down;
-        
-        // цвета темы (задаются MainWindow.ApplyPalette)
         public static Color FILL, EDGE, LABEL, ACT_FILL, ACT_EDGE;
 
         public static void SetPalette(bool light)
         {
             if (light)
             {
-                FILL = Color.FromArgb(252, 252, 254);
-                EDGE = Color.FromArgb(198, 202, 210);
-                LABEL = Color.FromArgb(38, 42, 50);
-                ACT_FILL = Color.FromArgb(226, 232, 244);
-                ACT_EDGE = Color.FromArgb(140, 155, 185);
+                FILL = Color.FromArgb(253, 253, 255);
+                EDGE = Color.FromArgb(202, 206, 214);
+                LABEL = Color.FromArgb(40, 43, 51);
+                ACT_FILL = Color.FromArgb(225, 231, 241);
+                ACT_EDGE = Color.FromArgb(135, 151, 178);
             }
             else
             {
-                FILL = Color.FromArgb(35, 35, 38);
-                EDGE = Color.FromArgb(80, 80, 85);
+                FILL = Color.FromArgb(39, 39, 43);
+                EDGE = Color.FromArgb(75, 75, 82);
                 LABEL = Color.FromArgb(240, 240, 245);
-                ACT_FILL = Color.FromArgb(80, 80, 85);
-                ACT_EDGE = Color.FromArgb(160, 160, 165);
+                ACT_FILL = Color.FromArgb(70, 72, 79);
+                ACT_EDGE = Color.FromArgb(145, 151, 164);
             }
         }
 
         public GButton()
         {
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
             FlatStyle = FlatStyle.Flat;
-            BackColor = Color.Transparent;   // углы прозрачны — карточка видна сквозь них (без «квадратов»)
+            FlatAppearance.BorderSize = 0;
+            BackColor = Color.Transparent;
             ForeColor = LABEL;
             Cursor = Cursors.Hand;
+            UseVisualStyleBackColor = false;
         }
 
         protected override void OnMouseEnter(EventArgs e) { over = true; Invalidate(); base.OnMouseEnter(e); }
@@ -802,57 +1277,243 @@ namespace Framex
         protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
         protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
 
-        static Color Shift(Color c, int d)
+        static Color Shift(Color color, int delta)
         {
-            int r = Math.Max(0, Math.Min(255, c.R + d));
-            int g = Math.Max(0, Math.Min(255, c.G + d));
-            int b = Math.Max(0, Math.Min(255, c.B + d));
-            return Color.FromArgb(r, g, b);
+            int r = Math.Max(0, Math.Min(255, color.R + delta));
+            int g = Math.Max(0, Math.Min(255, color.G + delta));
+            int b = Math.Max(0, Math.Min(255, color.B + delta));
+            return Color.FromArgb(color.A, r, g, b);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
+            Rectangle r = new Rectangle(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
 
-            // Фон НЕ заливаем: углы прозрачны, сквозь них видна карточка/фон страницы
-            // (иначе по краям остаются «квадраты» родительского цвета)
             Color custom = BackColor;
-            Color baseFill = Active ? ACT_FILL : (custom.A == 0 ? FILL : custom);
-            Color baseEdge = Active ? ACT_EDGE : EDGE;
+            Color baseFill = active ? ACT_FILL : (custom.A == 0 ? FILL : custom);
+            Color baseEdge = active ? ACT_EDGE : EDGE;
+            int hoverShift = down ? -6 : (over ? 8 : 0);
+            Color fill = Shift(baseFill, hoverShift);
 
-            Color fill = Shift(baseFill, down ? -7 : (over ? 10 : 0));
-            
-            using (var path = Rounding.Rect(r, Radius))
+            using (GraphicsPath path = Rounding.Rect(r, Radius))
             {
-                // Заливка
-                using (var br = new LinearGradientBrush(r, Shift(fill, 5), Shift(fill, -3), 90f))
-                    g.FillPath(br, path);
-                
-                // Рамка
-                using (var pen = new Pen(Shift(baseEdge, over ? 10 : 0)))
-                    g.DrawPath(pen, path);
+                using (LinearGradientBrush brush = new LinearGradientBrush(r, Shift(fill, 4), Shift(fill, -3), 90f))
+                    g.FillPath(brush, path);
+                using (Pen border = new Pen(Shift(baseEdge, over ? 12 : 0), 1f))
+                    g.DrawPath(border, path);
+                if (active)
+                {
+                    using (Pen shine = new Pen(Color.FromArgb(40, 255, 255, 255), 1f))
+                        g.DrawLine(shine, r.Left + Radius, r.Top + 1, r.Right - Radius, r.Top + 1);
+                }
             }
-            
-            // Текст
-            TextRenderer.DrawText(g, Text, Font, r, ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+            TextRenderer.DrawText(g, Text, Font, r, ForeColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
         }
+    }
+
+    // ---------------- КАРТОЧКА ----------------
+    class CardPanel : Panel
+    {
+        public CardPanel()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(26, 26, 29);
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            // Фон отрисовывается здесь, чтобы скругления не оставляли чёрных углов.
+            e.Graphics.Clear(Parent != null ? Parent.BackColor : BackColor);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle r = new Rectangle(0, 0, Math.Max(1, Width - 1), Math.Max(1, Height - 1));
+            using (GraphicsPath path = Rounding.Rect(r, 18))
+            {
+                using (LinearGradientBrush brush = new LinearGradientBrush(r, CardTop(), CardBottom(), 90f))
+                    g.FillPath(brush, path);
+                using (Pen edge = new Pen(CardEdge(), 1f))
+                    g.DrawPath(edge, path);
+                using (Pen shine = new Pen(CardShine(), 1f))
+                    g.DrawLine(shine, 18, 1, Math.Max(18, Width - 19), 1);
+            }
+        }
+
+        Color CardTop()
+        {
+            return MainWindowPalette.CardTop;
+        }
+        Color CardBottom()
+        {
+            return MainWindowPalette.CardBottom;
+        }
+        Color CardEdge()
+        {
+            return MainWindowPalette.CardBorder;
+        }
+        Color CardShine()
+        {
+            return MainWindowPalette.CardHighlight;
+        }
+    }
+
+    // ---------------- СКРОЛЛ-ПАНЕЛЬ ----------------
+    // Системный скроллбар WinForms в тёмной теме либо белый, либо не виден —
+    // рисуем свою чёрную полосу. Появляется только когда контент не влезает.
+    class ScrollPanel : Panel
+    {
+        const int GWL_STYLE = -16;
+        const int WS_VSCROLL = 0x00200000;
+        const int WS_HSCROLL = 0x00100000;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+        public ScrollPanel()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        }
+
+        // высота контента считаем по детям — DisplayRectangle у AutoScroll бывает неактуален
+        int ContentHeight()
+        {
+            int max = 0;
+            foreach (Control c in Controls)
+                if (c.Bottom > max) max = c.Bottom;
+            return max;
+        }
+
+        bool NeedBar
+        {
+            get { return ContentHeight() > ClientSize.Height + 4; }
+        }
+
+        // размер и положение "пальца"
+        Rectangle Thumb()
+        {
+            int trackH = ClientSize.Height - 16;
+            int content = ContentHeight();
+            int view = ClientSize.Height;
+            int thumbH = trackH * view / content;
+            if (thumbH < 36) thumbH = 36;
+            if (thumbH > trackH) thumbH = trackH;
+            int maxScroll = content - view;
+            int scrolled = -AutoScrollPosition.Y;
+            if (scrolled < 0) scrolled = 0;
+            if (scrolled > maxScroll) scrolled = maxScroll;
+            int y = 8 + (maxScroll > 0 ? (trackH - thumbH) * scrolled / maxScroll : 0);
+            // карточки занимают Width-16 от x=4 (правый край Width-12) — thumb дальше, чтобы не перекрывался
+            return new Rectangle(ClientSize.Width - 11, y, 7, thumbH);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (!NeedBar) return;
+
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            Rectangle thumb = Thumb();
+            using (GraphicsPath path = Rounding.Rect(thumb, 4))
+            {
+                using (SolidBrush fill = new SolidBrush(Color.FromArgb(235, 8, 8, 10)))
+                    g.FillPath(fill, path);
+                using (Pen edge = new Pen(Color.FromArgb(70, 255, 255, 255), 1f))
+                    g.DrawPath(edge, path);
+            }
+        }
+
+        protected override void OnScroll(ScrollEventArgs se)
+        {
+            base.OnScroll(se);
+            Invalidate();
+        }
+
+        // WinForms не всегда поднимает OnScroll при AutoScroll — ловим сообщения окна
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg == 0x0115 || m.Msg == 0x020A) Invalidate();  // WM_VSCROLL, WM_MOUSEWHEEL
+        }
+
+        protected override void OnLayout(LayoutEventArgs levent)
+        {
+            base.OnLayout(levent);
+
+            // Системный скроллбар WinForms в тёмной теме выглядит белым/серым — убираем его
+            // на постоянной основе (снимаем WS_VSCROLL), полосу рисуем сами.
+            // Снимаем только если он есть — повторных вызовов и цикла перерисовок нет.
+            try
+            {
+                int style = GetWindowLong(Handle, GWL_STYLE);
+                if ((style & (WS_VSCROLL | WS_HSCROLL)) != 0)
+                {
+                    SetWindowLong(Handle, GWL_STYLE, style & ~(WS_VSCROLL | WS_HSCROLL));
+                    // без этого клиентская область не пересчитается и 17px останутся зарезервированы
+                    SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0,
+                        0x0001 | 0x0002 | 0x0004 | 0x0020);  // NOMOVE|NOSIZE|NOZORDER|FRAMECHANGED
+                }
+            }
+            catch (Exception) { }
+
+            Invalidate();
+        }
+
+        // колесо мыши поверх дочерних контролов тоже должно прокручивать
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            Invalidate();
+        }
+    }
+
+    // Небольшой мост для отрисовки карточек без дублирования палитры.
+    static class MainWindowPalette
+    {
+        public static Color CardTop = Color.FromArgb(247, 37, 37, 41);
+        public static Color CardBottom = Color.FromArgb(247, 24, 24, 28);
+        public static Color CardBorder = Color.FromArgb(62, 255, 255, 255);
+        public static Color CardHighlight = Color.FromArgb(28, 255, 255, 255);
     }
 
     static class Rounding
     {
-        public static GraphicsPath Rect(Rectangle r, int radius)
+        public static GraphicsPath Rect(Rectangle rectangle, int radius)
         {
-            var p = new GraphicsPath();
-            if (radius <= 0) { p.AddRectangle(r); return p; }
-            int d = radius * 2;
-            p.AddArc(r.X, r.Y, d, d, 180, 90);
-            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-            p.CloseFigure();
-            return p;
+            GraphicsPath path = new GraphicsPath();
+            if (radius <= 0)
+            {
+                path.AddRectangle(rectangle);
+                return path;
+            }
+
+            int diameter = radius * 2;
+            if (diameter > rectangle.Width) diameter = rectangle.Width;
+            if (diameter > rectangle.Height) diameter = rectangle.Height;
+            path.AddArc(rectangle.X, rectangle.Y, diameter, diameter, 180, 90);
+            path.AddArc(rectangle.Right - diameter, rectangle.Y, diameter, diameter, 270, 90);
+            path.AddArc(rectangle.Right - diameter, rectangle.Bottom - diameter, diameter, diameter, 0, 90);
+            path.AddArc(rectangle.X, rectangle.Bottom - diameter, diameter, diameter, 90, 90);
+            path.CloseFigure();
+            return path;
         }
     }
 }

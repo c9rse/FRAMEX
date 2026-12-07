@@ -24,6 +24,8 @@ namespace Framex
                 foreach (string a in argv)
                     if (a == "--settings") OpenSettings = true;
 
+            Loc.Load();      // язык интерфейса (реестр / язык системы)
+
             // Все DLL лежат в подпапке lib — подхватываем их оттуда
             AppDomain.CurrentDomain.AssemblyResolve += (sender, args) =>
             {
@@ -44,6 +46,271 @@ namespace Framex
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new OverlayForm());
             }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    //  Локализация UI: ru (по умолчанию), en, fr, zh
+    //
+    //  Ключ — русская строка; значение — {en, fr, zh}.
+    //  Если языка нет в словаре — возвращается сам ключ (rus),
+    //  поэтому непереведённые строки просто остаются по-русски.
+    // ------------------------------------------------------------------
+    static class Loc
+    {
+        public const string Ru = "ru";
+        public static string Lang = Ru;                  // ru, en, fr, zh
+        static Dictionary<string, string[]> d;
+
+        static Loc()
+        {
+            d = new Dictionary<string, string[]>
+            {
+                // --- левое меню ---
+                { "Позиция",                new[]{"Position", "Position", "位置"} },
+                { "Расположение",          new[]{"Placement", "Emplacement", "摆放"} },
+                { "Вид панели",             new[]{"Panel view", "Aspect du panneau", "面板外观"} },
+                { "Шрифт",                  new[]{"Font", "Police", "字体"} },
+                { "Стиль",                  new[]{"Style", "Style", "样式"} },
+                { "Цвет",                   new[]{"Color", "Couleur", "颜色"} },
+                { "Диагностика",            new[]{"Diagnostics", "Diagnostics", "诊断"} },
+                { "Стилизация",             new[]{"Styling", "Style et couleurs", "样式设置"} },
+                { "О системе",              new[]{"System", "Système", "系统信息"} },
+                { "О программе",            new[]{"About", "À propos", "关于"} },
+                { "Светлая тема",           new[]{"Light theme", "Thème clair", "浅色主题"} },
+                { "Тёмная тема",            new[]{"Dark theme", "Thème sombre", "深色主题"} },
+                { "Выход",                  new[]{"Exit", "Quitter", "退出"} },
+
+                // --- заголовки страниц ---
+                { "Позиция на экране",      new[]{"Screen position", "Position à l'écran", "屏幕位置"} },
+                { "Расположение на экране", new[]{"Screen placement", "Position à l'écran", "屏幕位置"} },
+                { "Стиль панели",           new[]{"Panel style", "Style du panneau", "面板样式"} },
+                { "Цвет каждой строки",     new[]{"Color per line", "Couleur de chaque ligne", "每行颜色"} },
+
+                // --- позиции ---
+                { "Где панель находится поверх других окон",
+                                          new[]{"Where the panel sits over other windows",
+                                                "Où se place le panneau au-dessus des autres fenêtres",
+                                                "面板覆盖其他窗口的位置"} },
+                { "Верх-лево",             new[]{"Top left", "En haut à gauche", "左上"} },
+                { "Верх-право",            new[]{"Top right", "En haut à droite", "右上"} },
+                { "Низ-лево",              new[]{"Bottom left", "En bas à gauche", "左下"} },
+                { "Низ-право",             new[]{"Bottom right", "En bas à droite", "右下"} },
+                { "Сверху-центр",          new[]{"Top center", "En haut au centre", "顶部居中"} },
+                { "Снизу-центр",           new[]{"Bottom center", "En bas au centre", "底部居中"} },
+                { "Слева-центр",           new[]{"Left center", "À gauche au centre", "左侧居中"} },
+                { "Справа-центр",          new[]{"Right center", "À droite au centre", "右侧居中"} },
+
+                // --- вид панели ---
+                { "Раскладка",              new[]{"Layout", "Disposition", "布局"} },
+                { "В столбик",              new[]{"Vertical", "Verticale", "纵向"} },
+                { "В строку",               new[]{"Horizontal", "Horizontale", "横向"} },
+                { "Размер",                 new[]{"Size", "Taille", "尺寸"} },
+                { "Мелкая",                 new[]{"Small", "Petit", "小"} },
+                { "Обычная",                new[]{"Normal", "Normale", "标准"} },
+                { "Крупная",                new[]{"Large", "Grand", "大"} },
+                { "Очень крупная",          new[]{"Extra large", "Très grand", "特大"} },
+                { "Строки",                 new[]{"Lines", "Lignes", "数据行"} },
+                { "Нельзя выключить все строки сразу",
+                                          new[]{"You can't turn off all lines at once",
+                                                "Impossible de tout désactiver d'un coup",
+                                                "不能同时关闭所有行"} },
+                { "Дополнительно",          new[]{"Extra", "Options", "更多"} },
+                { "График FPS",            new[]{"FPS graph", "Graphe FPS", "FPS 图表"} },
+                { "График показывает последние ~30 секунд FPS",
+                                          new[]{"The graph shows the last ~30 seconds of FPS",
+                                                "Le graphe montre les ~30 dernières secondes de FPS",
+                                                "图表显示最近约 30 秒的 FPS"} },
+
+                // --- шрифт ---
+                { "Доступные моноширинные шрифты системы",
+                                          new[]{"Monospace fonts available on this system",
+                                                "Polices monospaces disponibles sur ce système",
+                                                "系统可用的等宽字体"} },
+
+                // --- стиль ---
+                { "По умолчанию",           new[]{"Default", "Par défaut", "默认"} },
+                { "Без фона",               new[]{"No background", "Sans fond", "无背景"} },
+                { "Минимал",                new[]{"Minimal", "Minimal", "极简"} },
+                { "Стекло",                 new[]{"Glass", "Verre", "玻璃"} },
+                { "Классика",               new[]{"Classic", "Classique", "经典"} },
+                { "Визуальное оформление фона и рамки",
+                                          new[]{"Background and border look",
+                                                "Apparence du fond et de la bordure",
+                                                "背景与边框外观"} },
+
+                // --- цвет/прозрачность ---
+                { "Сбросить (по стилю)",    new[]{"Reset (by style)", "Réinitialiser (style)", "重置（按样式）"} },
+                { "Прозрачность строки",    new[]{"Line transparency", "Transparence de la ligne", "行透明度"} },
+                { "100% — полная непрозрачность, меньше — строка тускнеет",
+                                          new[]{"100% — fully opaque, less — the line fades",
+                                                "100 % — opaque, moins — la ligne s'estompe",
+                                                "100% 完全不透明，降低则变淡"} },
+
+                // --- диагностика ---
+                { "Режим RTSS (RivaTuner)", new[]{"RTSS mode (RivaTuner)", "Mode RTSS (RivaTuner)", "RTSS 模式（RivaTuner）"} },
+                { "PresentMon — по умолчанию.",
+                                          new[]{"PresentMon — the default.", "PresentMon — par défaut.", "PresentMon — 默认。"} },
+                { "Инъекция (эксклюзивный fullscreen)",
+                                          new[]{"Injection (exclusive fullscreen)",
+                                                "Injection (fullscreen exclusif)",
+                                                "注入（独占全屏）"} },
+                { "⚠ DLL is injected into the game to draw over exclusive fullscreen. VAC may trigger — use only in single-player / non-VAC games. Off by default.",
+                                          new[]{"⚠ DLL is injected into the game to draw over exclusive fullscreen. VAC may trigger — use only in single-player / non-VAC games. Off by default.",
+                                                "⚠ Une DLL est injectée dans le jeu pour afficher au-dessus du fullscreen exclusif. VAC peut se déclencher — à utiliser uniquement en solo / hors VAC. Désactivé par défaut.",
+                                                "⚠ 该 DLL 会注入游戏以在独占全屏上绘制。可能触发 VAC — 请仅在单机/非 VAC 游戏中使用。默认关闭。"} },
+                { "⚠ DLL вводится в игру для отрисовки поверх эксклюзивного fullscreen. Может сработать VAC — используйте только в одиночных/не-VAC играх. По умолчанию выключено.",
+                                          new[]{"⚠ DLL is injected into the game to draw over exclusive fullscreen. VAC may trigger — use only in single-player / non-VAC games. Off by default.",
+                                                "⚠ Une DLL est injectée dans le jeu pour afficher au-dessus du fullscreen exclusif. VAC peut se déclencher — à utiliser uniquement en solo / hors VAC. Désactivé par défaut.",
+                                                "⚠ 该 DLL 会注入游戏以在独占全屏上绘制。可能触发 VAC — 请仅在单机/非 VAC 游戏中使用。默认关闭。"} },
+                { "Открыть лог",            new[]{"Open log", "Ouvrir le journal", "打开日志"} },
+                { "Очистить лог",           new[]{"Clear log", "Effacer le journal", "清除日志"} },
+                { "Копировать отчёт",       new[]{"Copy report", "Copier le rapport", "复制报告"} },
+                { "Скопировано",            new[]{"Copied", "Copié", "已复制"} },
+
+                // --- о программе ---
+                { "FRAMEX — оверлей-мониторинг поверх всех окон.\r\nFPS, GPU, CPU, RAM и температуры всегда на виду.",
+                                          new[]{"FRAMEX — an overlay monitor that floats above all windows.\r\nFPS, GPU, CPU, RAM and temperatures always in view.",
+                                                "FRAMEX — un moniteur en surplomb au-dessus de toutes les fenêtres.\r\nFPS, GPU, CPU, RAM et températures toujours visibles.",
+                                                "FRAMEX — 悬浮在所有窗口之上的监控覆盖层。\r\nFPS、GPU、CPU、RAM 与温度始终可见。"} },
+                { "Версия 1.2",            new[]{"Version 1.2", "Version 1.2", "版本 1.2"} },
+
+                // --- язык ---
+                { "Язык",                  new[]{"Language", "Langue", "语言"} },
+                { "Смена языка применяется сразу",
+                                          new[]{"The language change applies immediately",
+                                                "Le changement de langue s'applique immédiatement",
+                                                "语言更改立即生效"} },
+
+                // --- трея ---
+                { "Настройки…",            new[]{"Settings…", "Paramètres…", "设置…"} },
+                { "Поверх окон",           new[]{"Always on top", "Au-dessus des fenêtres", "置于窗口之上"} },
+
+                // --- строки диагностики ---
+                { "Источник FPS:",          new[]{"FPS source:", "Source FPS :", "FPS 来源："} },
+                { "PresentMon (по умолчанию)",
+                                          new[]{"PresentMon (default)", "PresentMon (par défaut)", "PresentMon（默认）"} },
+                { "выключен — включён режим RTSS",
+                                          new[]{"off — RTSS mode enabled", "désactivé — mode RTSS activé", "已关闭 — 已启用 RTSS 模式"} },
+                { "Режим вывода:",          new[]{"Output mode:", "Mode d'affichage :", "输出模式："} },
+                { "ещё не виден",           new[]{"not seen yet", "pas encore détecté", "尚未检测到"} },
+                { "Фолбэк RTSS:",           new[]{"RTSS fallback:", "Secours RTSS :", "RTSS 回退："} },
+                { "Инъекция DLL:",          new[]{"DLL injection:", "Injection DLL :", "DLL 注入："} },
+                { "ВКЛ (framex_hook.dll найден)",
+                                          new[]{"ON (framex_hook.dll found)", "ON (framex_hook.dll trouvé)", "开（已找到 framex_hook.dll）"} },
+                { "ВКЛ, но framex_hook.dll не найден!",
+                                          new[]{"ON, but framex_hook.dll not found!", "ON, mais framex_hook.dll introuvable !", "开，但未找到 framex_hook.dll！"} },
+                { "выкл (для эксклюзивного fullscreen)",
+                                          new[]{"off (for exclusive fullscreen)", "désactivé (fullscreen exclusif)", "关（用于独占全屏）"} },
+                { "датчики запускаются…",   new[]{"sensors starting…", "capteurs en cours…", "传感器启动中…"} },
+                { "неизвестна",             new[]{"unknown", "inconnue", "未知"} },
+                { "данных нет",             new[]{"no data", "aucune donnée", "无数据"} },
+                { "нет температуры (если AMD: запустите от имени администратора)",
+                                          new[]{"no temperature (if AMD: run as administrator)",
+                                                "pas de température (si AMD : exécuter en administrateur)",
+                                                "无温度（AMD：请以管理员身份运行）"} },
+                { "нет температуры",        new[]{"no temperature", "pas de température", "无温度"} },
+                { "LibreHW без админа, WMI тоже молчит",
+                                          new[]{"LibreHW without admin, WMI is silent too",
+                                                "LibreHW sans admin, WMI ne répond pas non plus",
+                                                "LibreHW 无管理员权限，WMI 也无数据"} },
+                { "вендор неизвестен",      new[]{"unknown vendor", "fabricant inconnu", "未知厂商"} },
+
+                // --- статусы PresentMon / RTSS ---
+                { "запущен",                new[]{"running", "en cours", "运行中"} },
+                { "запущен (pid {0}, кадров: {1})",
+                                          new[]{"running (pid {0}, frames: {1})",
+                                                "en cours (pid {0}, images : {1})",
+                                                "运行中（pid {0}，帧数：{1}）"} },
+                { "кадров",                 new[]{"frames", "images", "帧数"} },
+                { "не запущен — перезапустится автоматически",
+                                          new[]{"not running — will restart automatically",
+                                                "arrêté — redémarrage automatique",
+                                                "未启动 — 将自动重启"} },
+                { "найден — пассивный фолбэк (FRAMEX его не запускает)",
+                                          new[]{"found — passive fallback (FRAMEX doesn't start it)",
+                                                "trouvé — secours passif (FRAMEX ne le lance pas)",
+                                                "已找到 — 被动回退（FRAMEX 不会启动它）"} },
+                { "не найден — не нужен, FPS считает PresentMon",
+                                          new[]{"not found — not needed, PresentMon measures FPS",
+                                                "introuvable — inutile, PresentMon calcule les FPS",
+                                                "未找到 — 不需要，FPS 由 PresentMon 计算"} },
+
+                // --- пузырьок fullscreen ---
+                { "приложение",             new[]{"application", "application", "应用"} },
+                { "{0} goes fullscreen. If the FRAMEX panel isn't visible over it — set the game to windowed borderless mode: it looks fullscreen, but overlays work.",
+                                          new[]{"{0} goes fullscreen. If the FRAMEX panel isn't visible over it — set the game to windowed borderless mode: it looks fullscreen, but overlays work.",
+                                                "{0} passe en plein écran. Si le panneau FRAMEX ne s'y affiche pas — passez le jeu en fenêtré sans bordures : cela ressemble au plein écran, mais les surcouches fonctionnent.",
+                                                "{0} 正在全屏运行。如果 FRAMEX 面板未显示在其上方 — 请将游戏设为无边框窗口化：看起来像全屏，但覆盖层可用。"} },
+                { "{0} идёт на весь экран. Если панель FRAMEX поверх него не видна — в настройках игры выбери режим «Полноэкранный оконный» (borderless): выглядит как полный экран, но оверлей работает.",
+                                          new[]{"{0} goes fullscreen. If the FRAMEX panel isn't visible over it — set the game to windowed borderless mode: it looks fullscreen, but overlays work.",
+                                                "{0} passe en plein écran. Si le panneau FRAMEX ne s'y affiche pas — passez le jeu en fenêtré sans bordures : cela ressemble au plein écran, mais les surcouches fonctionnent.",
+                                                "{0} 正在全屏运行。如果 FRAMEX 面板未显示在其上方 — 请将游戏设为无边框窗口化：看起来像全屏，但覆盖层可用。"} },
+
+                // --- «О системе» ---
+                { "Загрузка информации о ПК…",
+                                          new[]{"Loading PC info…", "Chargement des infos…", "正在加载电脑信息…"} },
+                { "Ошибка чтения: ",        new[]{"Read error: ", "Erreur de lecture : ", "读取错误："} },
+                { "ОС:",                    new[]{"OS:", "OS:", "系统:"} },
+                { "Процессор:",             new[]{"CPU:", "Processeur :", "处理器："} },
+                { "Плата:",                  new[]{"Board:", "Carte mère :", "主板："} },
+                { "Видеокарта:",            new[]{"GPU:", "Carte graphique :", "显卡："} },
+                { "Память:",                 new[]{"Memory:", "Mémoire :", "内存："} },
+                { "Экран:",                  new[]{"Display:", "Écran :", "显示器："} },
+                { " ГБ",                    new[]{" GB", " Go", " GB"} },
+                { " Гц",                    new[]{" Hz", " Hz", " Hz"} },
+            };
+        }
+
+        // перевести строку; если перевода нет — вернуть оригинал (rus)
+        public static string T(string ru)
+        {
+            if (ru == null || Lang == Ru) return ru;
+            string[] a;
+            if (!d.TryGetValue(ru, out a)) return ru;
+            int i = (Lang == "en") ? 0 : (Lang == "fr") ? 1 : 2;
+            return a[i];
+        }
+
+        // перевод с подстановкой аргументов (string.Format)
+        public static string TF(string ru, params object[] args)
+        {
+            try { return string.Format(T(ru), args); }
+            catch (Exception) { return ru; }
+        }
+
+        // язык по умолчанию — системный (если он из поддерживаемых)
+        public static void Load()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Software\\FRAMEX"))
+                {
+                    object v = (k != null) ? k.GetValue("lang") : null;
+                    if (v is string)
+                    {
+                        string s = ((string)v).Trim().ToLowerInvariant();
+                        if (s == "en" || s == "fr" || s == "zh") { Lang = s; return; }
+                        if (s == "ru") { Lang = Ru; return; }
+                    }
+                }
+                // в реестре ничего нет — берём язык системы
+                string sys = Thread.CurrentThread.CurrentUICulture.TwoLetterISOLanguageName;
+                if (sys == "en" || sys == "fr" || sys == "zh") Lang = sys;
+            }
+            catch (Exception) { }
+        }
+
+        // выбрать язык и сохранить
+        public static void Set(string code)
+        {
+            Lang = (code == "en" || code == "fr" || code == "zh") ? code : Ru;
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey("Software\\FRAMEX"))
+                    if (k != null) k.SetValue("lang", Lang, Microsoft.Win32.RegistryValueKind.String);
+            }
+            catch (Exception) { }
         }
     }
 
@@ -209,9 +476,14 @@ namespace Framex
         static double gpuTemp = -100;
         static volatile bool ready;
         static volatile string gpuName = "";     // имя видеокарты (любого вендора)
+        static volatile string cpuVendor = "";   // "Intel" / "AMD" / ""
+        static volatile string cpuSource = "";   // откуда температура: LibreHW / WMI
 
         // имя GPU для диагностики ("AMD Radeon RX 580" и т.п.)
         public static string GpuName { get { return gpuName; } }
+        // вендор CPU и источник его температуры — для «Диагностики»
+        public static string CpuVendor { get { return cpuVendor; } }
+        public static string CpuSource { get { return cpuSource; } }
         // датчики уже стартовали?
         public static bool Ready { get { return ready; } }
 
@@ -220,6 +492,99 @@ namespace Framex
             var t = new System.Threading.Thread(Worker);
             t.IsBackground = true;
             t.Start();
+            // Xeon/серверные платы: LibreHW часто молчит без прав админа —
+            // отдельный поток тянет температуру через WMI, пока та молчит
+            var w = new System.Threading.Thread(WmiWorker);
+            w.IsBackground = true;
+            w.Start();
+        }
+
+        // WMI-фолбэк температуры CPU (Win32_Processor / ACPI thermal zone)
+        static void WmiWorker()
+        {
+            while (true)
+            {
+                try
+                {
+                    if (value < -50)
+                    {
+                        double v = WmiCpuTemp();
+                        if (v > -50) { value = v; cpuSource = "WMI"; }
+                    }
+                    if (cpuVendor.Length == 0) WmiCpuVendor();
+                }
+                catch (Exception) { }
+                System.Threading.Thread.Sleep(3000);
+            }
+        }
+
+        // "Intel"/"AMD" из Win32_Processor (LibreHW ещё не поднялся)
+        static void WmiCpuVendor()
+        {
+            try
+            {
+                using (var mc = new System.Management.ManagementObjectSearcher(
+                    "SELECT Manufacturer FROM Win32_Processor"))
+                {
+                    foreach (var o in mc.Get())
+                    {
+                        string m = o["Manufacturer"] == null ? "" : o["Manufacturer"].ToString();
+                        if (m.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0)
+                            { cpuVendor = "AMD"; return; }
+                        if (m.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0)
+                            { cpuVendor = "Intel"; return; }
+                    }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        // температура CPU через WMI: десятые градуса Кельвина.
+        // Win32_Processor читается без админа почти на всех платах,
+        // ACPI thermal zone — запасной вариант
+        static double WmiCpuTemp()
+        {
+            double v = WmiTempQuery(
+                "SELECT CurrentTemperature FROM Win32_Processor");
+            if (v < -50)
+                v = WmiTempQueryScope("root\\wmi",
+                    "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature");
+            return v;
+        }
+
+        static double WmiTempQuery(string query)
+        {
+            try
+            {
+                using (var mc = new System.Management.ManagementObjectSearcher(query))
+                    return TempFromGetter(mc);
+            }
+            catch (Exception) { return -100; }
+        }
+
+        static double WmiTempQueryScope(string scope, string query)
+        {
+            try
+            {
+                using (var mc = new System.Management.ManagementObjectSearcher(scope, query))
+                    return TempFromGetter(mc);
+            }
+            catch (Exception) { return -100; }
+        }
+
+        static double TempFromGetter(System.Management.ManagementObjectSearcher mc)
+        {
+            foreach (var o in mc.Get())
+            {
+                object t = o["CurrentTemperature"];
+                if (t == null) continue;
+                double k;
+                try { k = Convert.ToDouble(t) / 10.0; }
+                catch (Exception) { continue; }
+                // 200..400 K = -73..127 °C — отсекаем мусор
+                if (k > 200 && k < 400) return k - 273.15;
+            }
+            return -100;
         }
 
         static void Worker()
@@ -237,7 +602,10 @@ namespace Framex
                 computer.Open();
                 ready = true;
 
-                string[] cpuTempPref = { "tctl", "tdie", "package", "cpu", "core" };
+                // вендор CPU определяем по имени, адаптируем приоритет сенсоров:
+                // AMD — Tctl/Tdie первыми, Intel/Xeon — Package первым
+                string[] cpuTempPrefAmd = { "tctl", "tdie", "package", "cpu", "core" };
+                string[] cpuTempPrefIntel = { "package", "cpu", "core", "tctl", "tdie" };
                 // "core"/"edge" first: on AMD "junction"/"hot spot" run much hotter
                 // (hot spot is intentionally never used)
                 string[] gpuTempPref = { "gpu core", "core", "edge", "gpu", "junction" };
@@ -258,6 +626,19 @@ namespace Framex
                             if (isGpu && gpuName.Length == 0)
                                 gpuName = hw.Name;
 
+                            // автоопределение вендора CPU — от него зависит
+                            // порядок сенсоров (AMD: Tctl/Tdie, Intel: Package)
+                            if (isCpu && cpuVendor.Length == 0)
+                            {
+                                string n = hw.Name;
+                                if (n.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    cpuVendor = "AMD";
+                                else if (n.IndexOf("Intel", StringComparison.OrdinalIgnoreCase) >= 0)
+                                    cpuVendor = "Intel";
+                            }
+                            string[] cpuTempPref = cpuVendor == "AMD"
+                                ? cpuTempPrefAmd : cpuTempPrefIntel;
+
                             hw.Update();
                             Collect(hw, isCpu, isGpu, cpuTempPref, gpuTempPref, gpuLoadPref,
                                 ref cpu, ref gt, ref gl);
@@ -273,7 +654,7 @@ namespace Framex
                     }
                     catch (Exception) { }
 
-                    if (cpu > -50) value = cpu;          // keep last good reading
+                    if (cpu > -50) { value = cpu; cpuSource = "LibreHW"; }
                     if (gt > -50) gpuTemp = gt;
                     if (gl > -50) gpuLoad = gl;
                     System.Threading.Thread.Sleep(1000);
@@ -350,7 +731,9 @@ namespace Framex
         // "57°C" or "--"
         public static string Read()
         {
-            if (!ready || value < -50) return "--";
+            // ready=false (LibreHW без админа) не должен гасить WMI-фолбэк:
+            // показываем значение, если оно хоть раз пришло
+            if (value < -50) return "--";
             return string.Format("{0:0}°C", Math.Round(value));
         }
 
@@ -410,10 +793,10 @@ namespace Framex
                 if (map != IntPtr.Zero)
                 {
                     CloseHandle(map);
-                    return "найден — пассивный фолбэк (FRAMEX его не запускает)";
+                    return Loc.T("найден — пассивный фолбэк (FRAMEX его не запускает)");
                 }
             }
-            return "не найден — не нужен, FPS считает PresentMon";
+            return Loc.T("не найден — не нужен, FPS считает PresentMon");
         }
 
         // returns FPS; -1 only if we never saw a single value yet
@@ -561,8 +944,12 @@ namespace Framex
         static double lastFps = -1;
         static string lastMode;
         static DateTime lastStart = DateTime.MinValue;
+        // окно считается «живым», если рисует столько кадров в секунду;
+        // тихий Discord/проводник дают 1–3 и не должны маскировать игру
+        const double ACTIVE_FPS = 10.0;
         static int logLines;
         static int readCount;
+        static uint lastShownPid;   // для лога: каким процессом показан FPS
 
         // строка статуса для меню «Диагностика»
         public static string StatusText()
@@ -570,10 +957,10 @@ namespace Framex
             try
             {
                 if (proc != null && !proc.HasExited)
-                    return "запущен (pid " + proc.Id + ", кадров: " + readCount + ")";
+                    return Loc.TF("запущен (pid {0}, кадров: {1})", proc.Id, readCount);
             }
             catch (Exception) { }
-            return "не запущен — перезапустится автоматически";
+            return Loc.T("не запущен — перезапустится автоматически");
         }
 
         // последний увиденный режим вывода игры
@@ -783,7 +1170,32 @@ namespace Framex
             }
         }
 
-        // FG-окно → pid; если у него нет кадров — держим последнее значение
+        // самый активный процесс с кадрами за последние 3 секунды —
+        // обычно игра, когда фокус ушёл в Discord/стрим
+        static uint MostActivePid()
+        {
+            lock (sync)
+            {
+                uint best = 0;
+                double bestFps = 0;
+                foreach (var kv in samples)
+                {
+                    List<double> l = kv.Value;
+                    if (l.Count < 4) continue;
+                    int n = Math.Min(l.Count - 1, 20);
+                    double sum = 0;
+                    for (int i = l.Count - n; i < l.Count; i++) sum += l[i] - l[i - 1];
+                    double avg = sum / n;
+                    if (avg <= 0.01) continue;
+                    double v = 1000.0 / avg;
+                    if (v > bestFps) { bestFps = v; best = kv.Key; }
+                }
+                return best;
+            }
+        }
+
+        // FG-окно → pid; живой фокус — эталон, тихий — заменяем самым
+        // активным процессом с кадрами (во время стрима в Discord это игра)
         public static double Read()
         {
             uint fgPid = 0;
@@ -806,10 +1218,39 @@ namespace Framex
                 Start();
 
             double result = lastFps;
+            uint shownPid = fgPid;
             if (fgPid != 0)
             {
                 double v = FpsOf(fgPid);
+                // фокусное окно тихое (Discord/проводник при стриме: 1–3 FPS)
+                // или вовсе не рисует — показываем самый активный процесс
+                // с кадрами, обычно это игра
+                if (v < ACTIVE_FPS)
+                {
+                    // залипание: прежний процесс ещё активен — не прыгаем
+                    uint prev = lastShownPid;
+                    if (prev != 0 && prev != fgPid)
+                    {
+                        double p = FpsOf(prev);
+                        if (p >= ACTIVE_FPS) { v = p; shownPid = prev; }
+                    }
+                    if (shownPid == fgPid)
+                    {
+                        uint best = MostActivePid();
+                        if (best != 0 && best != fgPid)
+                        {
+                            double b = FpsOf(best);
+                            if (b > v) { v = b; shownPid = best; }
+                        }
+                    }
+                }
                 if (v >= 0) { lastFps = v; result = v; }
+            }
+            if (shownPid != lastShownPid)
+            {
+                lastShownPid = shownPid;
+                Log("fps pid=" + shownPid + " fps=" + result.ToString("0.0") +
+                    (fgPid != 0 && shownPid != fgPid ? " (fg тихий, взят активный)" : ""));
             }
             readCount++;
             if (readCount % 10 == 0)
@@ -844,6 +1285,10 @@ namespace Framex
 
         static readonly List<uint> done = new List<uint>();
         static DateTime last = DateTime.MinValue;
+
+        // галка «Инъекция» включена после первого обхода — сбрасываем
+        // отметки, чтобы fullscreen-окна проверились заново
+        public static void Reset() { lock (done) { done.Clear(); } }
 
         public static void Check(NotifyIcon tray)
         {
@@ -885,14 +1330,19 @@ namespace Framex
                 PresentMonFps.Log("fs-hint: pid=" + pid +
                     " BLACK (exclusive fullscreen) -> balloon");
 
-                string name = "приложение";
+                // эксклюзивный fullscreen: оверлей Windows не виден —
+                // по явной галке «Инъекция» запускаем нашу DLL в игре
+                if (OverlayForm.InjectOn)
+                    HookInjector.Inject(pid);
+
+                string name = Loc.T("приложение");
                 try { name = Process.GetProcessById((int)pid).ProcessName; }
                 catch (Exception) { }
 
-                tray.ShowBalloonTip(8000, "FRAMEX",
-                    name + " идёт на весь экран. Если панель FRAMEX поверх него не видна — " +
+                tray.ShowBalloonTip(8000, "FRAMEX", Loc.TF(
+                    "{0} идёт на весь экран. Если панель FRAMEX поверх него не видна — " +
                     "в настройках игры выбери режим «Полноэкранный оконный» (borderless): " +
-                    "выглядит как полный экран, но оверлей работает.",
+                    "выглядит как полный экран, но оверлей работает.", name),
                     ToolTipIcon.Info);
             }
             catch (Exception) { }
@@ -929,6 +1379,212 @@ namespace Framex
                 }
             }
             catch (Exception) { return false; }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    //  Инъекция framex_hook.dll в процесс с эксклюзивным fullscreen:
+    //  LoadLibraryW через CreateRemoteThread. Включается только галкой
+    //  «Инъекция» (риск VAC) — по умолчанию выключено.
+    // ------------------------------------------------------------------
+    static class HookInjector
+    {
+        const uint PROCESS_CREATE_THREAD = 0x0002;
+        const uint PROCESS_VM_OPERATION = 0x0008;
+        const uint PROCESS_VM_WRITE = 0x0020;
+        const uint PROCESS_VM_READ = 0x0010;
+        const uint PROCESS_QUERY_INFORMATION = 0x0400;
+        const uint MEM_COMMIT = 0x1000;
+        const uint MEM_RELEASE = 0x8000;
+        const uint PAGE_READWRITE = 0x04;
+        const uint INFINITE_WAIT = 10000;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr VirtualAllocEx(IntPtr h, IntPtr addr, uint size,
+            uint type, uint protect);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool VirtualFreeEx(IntPtr h, IntPtr addr, uint size, uint type);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool WriteProcessMemory(IntPtr h, IntPtr addr, byte[] buf,
+            uint size, out IntPtr written);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr CreateRemoteThread(IntPtr h, IntPtr attr, uint stack,
+            IntPtr start, IntPtr param, uint flags, out uint tid);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern uint WaitForSingleObject(IntPtr h, uint ms);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetExitCodeThread(IntPtr h, out uint code);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr h);
+        // ExactSpelling=true: у GetProcAddress нет варианта W/A,
+        // иначе P/Invoke ищет «GetProcAddressW» и получает err=127
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern IntPtr GetModuleHandle(string name);
+        [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+        static extern IntPtr GetProcAddress(IntPtr mod,
+            [MarshalAs(UnmanagedType.LPStr)] string name);
+
+        // перечисление модулей целевого процесса — чтобы узнать наверняка,
+        // загрузилась ли DLL (exit code потока обрезает 64-битный HMODULE)
+        const uint TH32CS_SNAPMODULE = 0x00000008;
+        const uint TH32CS_SNAPMODULE32 = 0x00000010;
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct MODULEENTRY32W
+        {
+            public uint dwSize;
+            public uint th32ModuleID;
+            public uint th32ProcessID;
+            public uint GlblcntUsage;
+            public uint ProccntUsage;
+            public IntPtr modBaseAddr;
+            public uint modBaseSize;
+            public IntPtr hModule;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+            public string szModule;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szExePath;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool Module32FirstW(IntPtr snap, ref MODULEENTRY32W me);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool Module32NextW(IntPtr snap, ref MODULEENTRY32W me);
+
+        // есть ли наша DLL среди модулей процесса
+        static bool HasModule(uint pid, string dllName)
+        {
+            IntPtr snap = CreateToolhelp32Snapshot(
+                TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+            if (snap == IntPtr.Zero || snap == (IntPtr)(-1)) return false;
+            try
+            {
+                var me = new MODULEENTRY32W();
+                me.dwSize = (uint)Marshal.SizeOf(typeof(MODULEENTRY32W));
+                if (!Module32FirstW(snap, ref me)) return false;
+                do
+                {
+                    if (string.Equals(me.szModule, dllName,
+                        StringComparison.OrdinalIgnoreCase))
+                        return true;
+                } while (Module32NextW(snap, ref me));
+                return false;
+            }
+            finally { CloseHandle(snap); }
+        }
+
+        static readonly List<uint> injected = new List<uint>();
+
+        // framex_hook.dll лежит рядом с exe (корень FRAMEX)
+        static string DllPath()
+        {
+            return System.IO.Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory, "framex_hook.dll");
+        }
+
+        public static bool Available()
+        {
+            return System.IO.File.Exists(DllPath());
+        }
+
+        public static void Inject(uint pid)
+        {
+            if (pid == 0) return;
+            lock (injected)
+            {
+                if (injected.Contains(pid)) return;      // уже инжектировали
+            }
+
+            string dll = DllPath();
+            if (!System.IO.File.Exists(dll))
+            {
+                PresentMonFps.Log("inject: framex_hook.dll не найден — пропуск");
+                return;
+            }
+
+            IntPtr hProc = IntPtr.Zero, hMem = IntPtr.Zero, hThread = IntPtr.Zero;
+            try
+            {
+                hProc = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_VM_OPERATION |
+                    PROCESS_VM_WRITE | PROCESS_VM_READ | PROCESS_QUERY_INFORMATION,
+                    false, pid);
+                if (hProc == IntPtr.Zero)
+                {
+                    PresentMonFps.Log("inject: OpenProcess pid=" + pid +
+                        " err=" + Marshal.GetLastWin32Error() +
+                        " (процесс недоступен — запустите FRAMEX от администратора)");
+                    return;
+                }
+
+                // путь DLL в памяти процесса (Unicode + нуль)
+                byte[] buf = System.Text.Encoding.Unicode.GetBytes(dll + "\0");
+                hMem = VirtualAllocEx(hProc, IntPtr.Zero, (uint)buf.Length,
+                    MEM_COMMIT, PAGE_READWRITE);
+                if (hMem == IntPtr.Zero)
+                {
+                    PresentMonFps.Log("inject: VirtualAllocEx err=" +
+                        Marshal.GetLastWin32Error());
+                    return;
+                }
+                IntPtr written;
+                if (!WriteProcessMemory(hProc, hMem, buf, (uint)buf.Length, out written))
+                {
+                    PresentMonFps.Log("inject: WriteProcessMemory err=" +
+                        Marshal.GetLastWin32Error());
+                    return;
+                }
+
+                // LoadLibraryW в kernel32 одинаков для всех процессов (ASLR общий)
+                IntPtr k32 = GetModuleHandle("kernel32.dll");
+                IntPtr loadLib = k32 == IntPtr.Zero ? IntPtr.Zero :
+                    GetProcAddress(k32, "LoadLibraryW");
+                if (loadLib == IntPtr.Zero)
+                {
+                    PresentMonFps.Log("inject: LoadLibraryW не найден");
+                    return;
+                }
+
+                uint tid;
+                hThread = CreateRemoteThread(hProc, IntPtr.Zero, 0, loadLib,
+                    hMem, 0, out tid);
+                if (hThread == IntPtr.Zero)
+                {
+                    PresentMonFps.Log("inject: CreateRemoteThread err=" +
+                        Marshal.GetLastWin32Error());
+                    return;
+                }
+                WaitForSingleObject(hThread, INFINITE_WAIT);
+                uint code;
+                GetExitCodeThread(hThread, out code);   // HMODULE обрезается до 32 бит!
+                // наверняка — через перечисление модулей процесса
+                bool loaded = HasModule(pid, "framex_hook.dll");
+                PresentMonFps.Log("inject: pid=" + pid + " dll=" +
+                    System.IO.Path.GetFileName(dll) + " exit=" + code.ToString("X") +
+                    " module_in_target=" + (loaded ? "YES" : "NO") +
+                    (loaded ? " -> OK" : " -> FAIL"));
+                if (loaded)
+                {
+                    lock (injected) { injected.Add(pid); }
+                }
+                else
+                {
+                    PresentMonFps.Log("inject: LoadLibrary в игре не загрузил DLL — " +
+                        "возможна блокировка (античит/Defender) или нехватка прав");
+                }
+            }
+            catch (Exception e)
+            {
+                PresentMonFps.Log("inject: EX " + e.Message);
+            }
+            finally
+            {
+                if (hThread != IntPtr.Zero) CloseHandle(hThread);
+                if (hMem != IntPtr.Zero && hProc != IntPtr.Zero)
+                    VirtualFreeEx(hProc, hMem, 0, MEM_RELEASE);
+                if (hProc != IntPtr.Zero) CloseHandle(hProc);
+            }
         }
     }
 
@@ -1056,7 +1712,14 @@ namespace Framex
                 t.IsBackground = true;
                 t.Start();
             }
-            return text != null ? text : "Загрузка информации о ПК…";
+            return text != null ? text : Loc.T("Загрузка информации о ПК…");
+        }
+
+        // сбросить кэш (при смене языка отчёт собирается заново)
+        public static void Reset()
+        {
+            text = null;
+            building = false;
         }
 
         static void Build()
@@ -1079,7 +1742,7 @@ namespace Framex
                             int dot = ver.LastIndexOf('.');
                             if (dot >= 0 && dot + 1 < ver.Length) ver = ver.Substring(dot + 1);
                             string arch = ("" + o["OSArchitecture"]).StartsWith("64") ? "x64" : "x86";
-                            sb.AppendFormat(F, "ОС:", cap + "  (" + ver + ", " + arch + ")");
+                            sb.AppendFormat(F, Loc.T("ОС:"), cap + "  (" + ver + ", " + arch + ")");
                         }
                 }
                 catch (Exception) { }
@@ -1092,7 +1755,7 @@ namespace Framex
                         {
                             string name = ((string)o["Name"]).Trim();
                             // короткая запись, чтобы строка не переносилась
-                            sb.AppendFormat(F, "Процессор:",
+                            sb.AppendFormat(F, Loc.T("Процессор:"),
                                 name + "  (" + o["NumberOfCores"] + "C / " +
                                 o["NumberOfLogicalProcessors"] + "T)");
                         }
@@ -1104,7 +1767,7 @@ namespace Framex
                     using (var mc = new System.Management.ManagementObjectSearcher(
                         "SELECT Manufacturer, Product FROM Win32_BaseBoard"))
                         foreach (var o in mc.Get())
-                            sb.AppendFormat(F, "Плата:",
+                            sb.AppendFormat(F, Loc.T("Плата:"),
                                 ("" + o["Manufacturer"]).Trim() + " " +
                                 ("" + o["Product"]).Trim());
                 }
@@ -1122,22 +1785,22 @@ namespace Framex
                 }
                 catch (Exception) { }
                 if (gpu.Length == 0) gpu = CpuTemp.GpuName;
-                sb.AppendFormat(F, "Видеокарта:", gpu.Length > 0 ? gpu : "—");
+                sb.AppendFormat(F, Loc.T("Видеокарта:"), gpu.Length > 0 ? gpu : "—");
 
                 bool ok;
-                sb.AppendFormat(F, "Память:", SystemMetrics.RamText(out ok)
-                    .Replace("GB", " ГБ"));
+                sb.AppendFormat(F, Loc.T("Память:"), SystemMetrics.RamText(out ok)
+                    .Replace("GB", Loc.T(" ГБ")));
 
                 DEVMODE dm = new DEVMODE();
                 dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
                 if (EnumDisplaySettings(null, ENUM_CURRENT_SETTINGS, ref dm))
-                    sb.AppendFormat(F, "Экран:",
+                    sb.AppendFormat(F, Loc.T("Экран:"),
                         dm.dmPelsWidth + "×" + dm.dmPelsHeight +
-                        " @ " + dm.dmDisplayFrequency + " Гц");
+                        " @ " + dm.dmDisplayFrequency + Loc.T(" Гц"));
 
                 text = sb.ToString().TrimEnd();
             }
-            catch (Exception e) { text = "Ошибка чтения: " + e.Message; }
+            catch (Exception e) { text = Loc.T("Ошибка чтения: ") + e.Message; }
         }
     }
 
@@ -1200,9 +1863,13 @@ namespace Framex
         bool topmostOn = true;            // «Поверх окон» в трее (галочка)
         int scaleIdx;                     // 0..3
         static bool fpsRtss;              // FPS-режим: false = PresentMon (по умолчанию), true = RTSS
+        static bool injectDll;            // инъекция framex_hook.dll в эксклюзивный fullscreen (по умолчанию выкл)
         int styleIdx;                     // 0..4 (0 = default)
         bool horizontal;                  // false = в столбик, true = в строку
         bool[] showLine = { true, true, true, true };   // FPS, GPU, CPU, RAM
+        int[] lineAlpha = { 255, 255, 255, 255 };       // прозрачность строки (0..255)
+        bool showBrand = true;                          // надпись FRAMEX на панели
+        bool showGraph = false;                         // мини-график FPS (как в Steam)
         Color[] lineColors = new Color[4];              // custom color per line
         bool[] colorPicked = new bool[4];               // true = user chose a color
         ToolStripMenuItem[] cornerItems;
@@ -1220,6 +1887,9 @@ namespace Framex
         const int padT = 5;               // отступ сверху
         const int padB = 5;               // отступ снизу
         const int padX = 8;               // отступ слева
+        const int GraphW = 110;           // ширина мини-графика FPS (как в Steam)
+        const int GraphH = 28;            // высота мини-графика FPS
+        const int GraphPts = 60;          // точек в истории (~30 сек при тике 500 мс)
         const string BrandText = "FRAMEX";
         float brandW;                     // измеренная ширина надписи
         static readonly string[] scaleNames = { "Мелкая", "Обычная", "Крупная", "Очень крупная" };
@@ -1230,7 +1900,7 @@ namespace Framex
         };
         static readonly string[] layoutNames = { "В столбик", "В строку" };
         static readonly string[] styleNames =
-            { "По умолчанию", "Без фона", "Стекло", "Неон", "Классика" };
+            { "По умолчанию", "Без фона", "Минимал", "Стекло", "Классика" };
         static readonly string[] lineNames = { "FPS", "GPU", "CPU", "RAM" };
         static readonly string[] regLines = { "showFps", "showGpu", "showCpu", "showRam" };
         static readonly string[] regColors = { "colorFps", "colorGpu", "colorCpu", "colorRam" };
@@ -1243,6 +1913,31 @@ namespace Framex
         const string RegPathOld = "Software\\fpskaari";   // старое имя — переносим настройки
 
         string sFps = "--";
+        // история FPS для мини-графика (кольцевой буфер, тик 500 мс)
+        readonly float[] fpsHist = new float[GraphPts];
+        int fpsHistN;
+        int fpsHistI;
+        float fpsHistMax = 60f;
+
+        void PushFps(double fps)
+        {
+            // отрицательный FPS (нет данных) не портим график — держим прошлое значение
+            float v = fps >= 0 ? (float)fps : 0f;
+            if (fps >= 0 && v < 1f) v = 1f;
+            if (fps < 0 && fpsHistN > 0)
+            {
+                int prev = (fpsHistI - 1 + GraphPts) % GraphPts;
+                v = fpsHist[prev];
+            }
+            fpsHist[fpsHistI] = v;
+            fpsHistI = (fpsHistI + 1) % GraphPts;
+            if (fpsHistN < GraphPts) fpsHistN++;
+            // максимум — как в Steam: скользящий потолок, минимум 60
+            float mx = 60f;
+            for (int i = 0; i < fpsHistN; i++)
+                if (fpsHist[i] > mx) mx = fpsHist[i];
+            fpsHistMax = mx;
+        }
         string sGpu = "--";
         string sCpu = "--";
         string sRam = "--";
@@ -1250,13 +1945,6 @@ namespace Framex
         // per-style text palettes
         static readonly Color[] colDefault =
             { Color.White, Color.LimeGreen, Color.OrangeRed, Color.DeepSkyBlue };
-        static readonly Color[] colGlass =
-        {
-            Color.FromArgb(255, 25, 25, 30),
-            Color.FromArgb(255, 0, 115, 25),
-            Color.FromArgb(255, 185, 55, 0),
-            Color.FromArgb(255, 0, 90, 170)
-        };
         static readonly Color[] colClassic =
         {
             Color.White,
@@ -1355,6 +2043,7 @@ namespace Framex
             object lay = k.GetValue("layout");
             object tm = k.GetValue("topmost");
             object fr = k.GetValue("fpsrtss");
+            object inj = k.GetValue("inject");
             if (c is int) corner = (int)c;
             if (s is int) scaleIdx = (int)s;
             if (st is int) styleIdx = (int)st;
@@ -1362,6 +2051,22 @@ namespace Framex
             if (lay is int) horizontal = ((int)lay != 0);
             if (tm is int) topmostOn = ((int)tm != 0);
             if (fr is int) fpsRtss = ((int)fr != 0);
+            if (inj is int) injectDll = ((int)inj != 0);   // по умолчанию выкл — только явное включение
+            object br = k.GetValue("brand");
+            object gr = k.GetValue("graph");
+            if (br is int) showBrand = ((int)br != 0);
+            if (gr is int) showGraph = ((int)gr != 0);
+            for (int i = 0; i < 4; i++)
+            {
+                object al = k.GetValue("alpha" + i);
+                if (al is int)
+                {
+                    int v = (int)al;
+                    if (v < 0) v = 0;
+                    if (v > 255) v = 255;
+                    lineAlpha[i] = v;
+                }
+            }
             for (int i = 0; i < 4; i++)
             {
                 object v = k.GetValue(regLines[i]);
@@ -1399,6 +2104,11 @@ namespace Framex
                     k.SetValue("layout", horizontal ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("topmost", topmostOn ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("fpsrtss", fpsRtss ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("inject", injectDll ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("brand", showBrand ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("graph", showGraph ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    for (int i = 0; i < 4; i++)
+                        k.SetValue("alpha" + i, lineAlpha[i], Microsoft.Win32.RegistryValueKind.DWord);
                     for (int i = 0; i < 4; i++)
                     {
                         k.SetValue(regLines[i], showLine[i] ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
@@ -1417,13 +2127,18 @@ namespace Framex
         // effective color: user choice wins, otherwise the style palette
         Color LineColor(int i)
         {
-            return colorPicked[i] ? lineColors[i] : TextColors()[i];
+            Color c = colorPicked[i] ? lineColors[i] : TextColors()[i];
+            // прозрачность строки (0..255) — гасим альфу, цвет не трогаем
+            int a = lineAlpha[i];
+            if (a >= 255) return c;
+            if (a < 0) a = 0;
+            return Color.FromArgb(a, c.R, c.G, c.B);
         }
 
-        // бренд: белый, но на светлом фоне (стиль «Стекло») — тёмный, иначе не видно
+        // бренд: на всех стилях фон тёмный — белый читается везде
         Color BrandColor()
         {
-            return (styleIdx == 2) ? Color.FromArgb(255, 70, 70, 76) : Color.White;
+            return Color.White;
         }
 
         bool AnyLine()
@@ -1456,7 +2171,8 @@ namespace Framex
                     if (sz.Height > max.Height) max.Height = sz.Height;
                 }
                 if (n == 0) n = 1;
-                brandW = (float)Math.Ceiling(g.MeasureString(BrandText, font).Width);
+                brandW = showBrand ?
+                    (float)Math.Ceiling(g.MeasureString(BrandText, font).Width) : 0f;
                 int w, h;
                 if (horizontal)
                 {
@@ -1472,6 +2188,7 @@ namespace Framex
                     if (cnt == 0) { sum = max.Width; cnt = 1; }
                     // разделителей больше нет — только отступы
                     w = (int)Math.Ceiling(sum + brandW + gapH * cnt) + 2 * padX;
+                    if (showGraph) w += gapH + GraphW;
                     h = (int)Math.Ceiling(max.Height) + 16;
                 }
                 else
@@ -1479,8 +2196,11 @@ namespace Framex
                     // в столбик: строки + FRAMEX вплотную
                     float lhPx = font.GetHeight(g);
                     h = (int)Math.Ceiling(padT + n * lhPx + (n - 1) * gapV +
-                         brandGap + lhPx + padB);
+                         (showBrand ? brandGap + lhPx : 0f) + padB);
                     w = (int)Math.Ceiling(max.Width) + 22;
+                    // график — вправо от строки FPS (на уровне первой строки),
+                    // поэтому расширяем панель, а не её высоту
+                    if (showGraph) w += gapH + GraphW;
                 }
                 Size = new Size(Math.Max(w, 110), Math.Max(h, 34));
             }
@@ -1536,26 +2256,26 @@ namespace Framex
             menu.Renderer = new DarkRenderer();     // тёмное меню (стиль V2)
 
             // --- открыть окно настроек ---
-            var open = new ToolStripMenuItem("Настройки…");
+            var open = new ToolStripMenuItem(Loc.T("Настройки…"));
             open.Font = new Font(open.Font, FontStyle.Bold);
             open.Click += delegate { ShowWindow(); };
             menu.Items.Add(open);
             menu.Items.Add(new ToolStripSeparator());
 
             // --- поверх окон (галочка) ---
-            topItem = new ToolStripMenuItem("Поверх окон");
+            topItem = new ToolStripMenuItem(Loc.T("Поверх окон"));
             topItem.Checked = topmostOn;
             topItem.Click += delegate { SetTopmost(!topmostOn); };
             menu.Items.Add(topItem);
             menu.Items.Add(new ToolStripSeparator());
 
             // --- позиция на экране (8 вариантов) ---
-            var posMenu = new ToolStripMenuItem("Позиция");
+            var posMenu = new ToolStripMenuItem(Loc.T("Расположение"));
             cornerItems = new ToolStripMenuItem[8];
             for (int i = 0; i < 8; i++)
             {
                 int c = i;
-                var item = new ToolStripMenuItem(titles[i]);
+                var item = new ToolStripMenuItem(Loc.T(titles[i]));
                 item.Click += delegate { ApplyCorner(c); SaveSettings(); };
                 cornerItems[i] = item;
                 posMenu.DropDownItems.Add(item);
@@ -1563,12 +2283,12 @@ namespace Framex
             menu.Items.Add(posMenu);
 
             // --- раскладка: в столбик / в строку ---
-            var layMenu = new ToolStripMenuItem("Раскладка");
+            var layMenu = new ToolStripMenuItem(Loc.T("Раскладка"));
             layoutItems = new ToolStripMenuItem[2];
             for (int i = 0; i < 2; i++)
             {
                 int l = i;
-                var item = new ToolStripMenuItem(layoutNames[i]);
+                var item = new ToolStripMenuItem(Loc.T(layoutNames[i]));
                 item.Click += delegate { SetLayout(l); };
                 layoutItems[i] = item;
                 layMenu.DropDownItems.Add(item);
@@ -1577,19 +2297,19 @@ namespace Framex
 
             menu.Items.Add(new ToolStripSeparator());
 
-            var sizeMenu = new ToolStripMenuItem("Размер");
+            var sizeMenu = new ToolStripMenuItem(Loc.T("Размер"));
             scaleItems = new ToolStripMenuItem[4];
             for (int i = 0; i < 4; i++)
             {
                 int s = i;
-                var item = new ToolStripMenuItem(scaleNames[i]);
+                var item = new ToolStripMenuItem(Loc.T(scaleNames[i]));
                 item.Click += delegate { scaleIdx = s; SaveSettings(); UpdateScale(); };
                 scaleItems[i] = item;
                 sizeMenu.DropDownItems.Add(item);
             }
             menu.Items.Add(sizeMenu);
 
-            var fontMenu = new ToolStripMenuItem("Шрифт");
+            var fontMenu = new ToolStripMenuItem(Loc.T("Шрифт"));
             fontItems = new ToolStripMenuItem[fontNames.Length];
             for (int i = 0; i < fontNames.Length; i++)
             {
@@ -1608,12 +2328,12 @@ namespace Framex
             }
             menu.Items.Add(fontMenu);
 
-            var styleMenu = new ToolStripMenuItem("Стиль");
+            var styleMenu = new ToolStripMenuItem(Loc.T("Стиль"));
             styleItems = new ToolStripMenuItem[5];
             for (int i = 0; i < 5; i++)
             {
                 int s = i;
-                var item = new ToolStripMenuItem(styleNames[i]);
+                var item = new ToolStripMenuItem(Loc.T(styleNames[i]));
                 item.Click += delegate { SetStyle(s); };
                 styleItems[i] = item;
                 styleMenu.DropDownItems.Add(item);
@@ -1621,7 +2341,7 @@ namespace Framex
             menu.Items.Add(styleMenu);
 
             // --- видимость строк ---
-            var lineMenu = new ToolStripMenuItem("Строки");
+            var lineMenu = new ToolStripMenuItem(Loc.T("Строки"));
             lineItems = new ToolStripMenuItem[4];
             for (int i = 0; i < 4; i++)
             {
@@ -1642,7 +2362,7 @@ namespace Framex
             menu.Items.Add(lineMenu);
 
             // --- цвет каждой строки ---
-            var colorMenu = new ToolStripMenuItem("Цвет");
+            var colorMenu = new ToolStripMenuItem(Loc.T("Цвет"));
             colorItems = new ToolStripMenuItem[4];
             for (int i = 0; i < 4; i++)
             {
@@ -1652,7 +2372,7 @@ namespace Framex
                 colorItems[i] = item;
                 colorMenu.DropDownItems.Add(item);
             }
-            var reset = new ToolStripMenuItem("Сбросить (по стилю)");
+            var reset = new ToolStripMenuItem(Loc.T("Сбросить (по стилю)"));
             reset.Click += delegate
             {
                 for (int i = 0; i < 4; i++) colorPicked[i] = false;
@@ -1664,7 +2384,7 @@ namespace Framex
             menu.Items.Add(colorMenu);
 
             menu.Items.Add(new ToolStripSeparator());
-            var exit = new ToolStripMenuItem("Выход");
+            var exit = new ToolStripMenuItem(Loc.T("Выход"));
             exit.Click += delegate { Close(); };
             menu.Items.Add(exit);
 
@@ -1682,18 +2402,34 @@ namespace Framex
             Icon = AppIcon();       // иконка окна (Alt-Tab)
         }
 
+        // пересобрать меню трея (при смене языка)
+        public void RebuildTray()
+        {
+            try
+            {
+                if (tray != null) { tray.Visible = false; tray.Dispose(); }
+            }
+            catch (Exception) { }
+            BuildTray();
+        }
+
         // строки статуса — их показывает окно настроек (страница «Диагностика»)
         public static string[] DiagLines()
         {
             var l = new List<string>();
-            l.Add("Источник FPS: " + (fpsRtss
+            l.Add(Loc.T("Источник FPS:") + " " + (fpsRtss
                 ? "RTSS (RivaTuner)"
-                : "PresentMon (по умолчанию)"));
+                : Loc.T("PresentMon (по умолчанию)")));
             l.Add("FPS (PresentMon): " +
-                (fpsRtss ? "выключен — включён режим RTSS" : PresentMonFps.StatusText()));
+                (fpsRtss ? Loc.T("выключен — включён режим RTSS") : PresentMonFps.StatusText()));
             string mode = PresentMonFps.LastMode;
-            l.Add("Режим вывода: " + (string.IsNullOrEmpty(mode) ? "ещё не виден" : mode));
-            l.Add("Фолбэк RTSS: " + RtssFps.StatusText());
+            l.Add(Loc.T("Режим вывода:") + " " +
+                (string.IsNullOrEmpty(mode) ? Loc.T("ещё не виден") : mode));
+            l.Add(Loc.T("Фолбэк RTSS:") + " " + RtssFps.StatusText());
+            l.Add(Loc.T("Инъекция DLL:") + " " + (injectDll
+                ? (HookInjector.Available() ? Loc.T("ВКЛ (framex_hook.dll найден)")
+                                            : Loc.T("ВКЛ, но framex_hook.dll не найден!"))
+                : Loc.T("выкл (для эксклюзивного fullscreen)")));
 
             // GPU: автоопределение вендора — NVIDIA через NVML,
             // AMD/Intel через LibreHardwareMonitor (ADL — тот же драйвер, что у Адреналина)
@@ -1709,17 +2445,29 @@ namespace Framex
             {
                 gpu = CpuTemp.GpuText(out ok);
                 if (ok)
-                    l.Add("GPU: " + (name.Length > 0 ? name : "неизвестна") + " — " +
+                    l.Add("GPU: " + (name.Length > 0 ? name : Loc.T("неизвестна")) + " — " +
                           gpu + "   [LibreHW/ADL]");
                 else if (!CpuTemp.Ready)
-                    l.Add("GPU: датчики запускаются…");
+                    l.Add("GPU: " + Loc.T("датчики запускаются…"));
                 else
-                    l.Add("GPU: " + (name.Length > 0 ? name : "данных нет") +
-                          " — нет температуры (если AMD: запустите от имени администратора)");
+                    l.Add("GPU: " + (name.Length > 0 ? name : Loc.T("данных нет")) + " — " +
+                          Loc.T("нет температуры (если AMD: запустите от имени администратора)"));
             }
 
             string cpu = CpuTemp.Read();
-            l.Add("CPU: " + (string.IsNullOrEmpty(cpu) || cpu == "--" ? "недоступно" : cpu));
+            string vend = CpuTemp.CpuVendor;
+            string csrc = CpuTemp.CpuSource;
+            if (cpu == "--")
+            {
+                l.Add("CPU: " + (vend.Length > 0 ? vend : Loc.T("вендор неизвестен")) +
+                      " — " + Loc.T("нет температуры") +
+                      (CpuTemp.Ready ? "" : " (" + Loc.T("LibreHW без админа, WMI тоже молчит") + ")"));
+            }
+            else
+            {
+                l.Add("CPU: " + (vend.Length > 0 ? vend : "?") + " — " + cpu +
+                      "   [" + (csrc.Length > 0 ? csrc : "?") + "]");
+            }
             return l.ToArray();
         }
 
@@ -1733,6 +2481,19 @@ namespace Framex
                 if (!System.IO.File.Exists(logFile))
                     System.IO.File.WriteAllText(logFile, "");
                 System.Diagnostics.Process.Start(logFile);
+            }
+            catch (Exception e) { MessageBox.Show(e.Message, "FRAMEX"); }
+        }
+
+        // очистить лог (кнопка в «Диагностике»)
+        public static void ClearLog()
+        {
+            string logFile = System.IO.Path.Combine(
+                System.IO.Path.GetTempPath(), "framex_pm.log");
+            try
+            {
+                System.IO.File.WriteAllText(logFile, "");
+                PresentMonFps.Log("log cleared by user");
             }
             catch (Exception e) { MessageBox.Show(e.Message, "FRAMEX"); }
         }
@@ -1808,6 +2569,43 @@ namespace Framex
             UpdateScale();
         }
 
+        // прозрачность строки i (0..255) — гасит цвет и тень только этой строки
+        public void SetLineAlpha(int i, int a)
+        {
+            if (i < 0 || i > 3) return;
+            if (a < 0) a = 0;
+            if (a > 255) a = 255;
+            lineAlpha[i] = a;
+            SaveSettings();
+            Render();
+        }
+
+        public int CfgLineAlpha(int i)
+        {
+            return (i < 0 || i > 3) ? 255 : lineAlpha[i];
+        }
+
+        // скрыть надпись FRAMEX на панели
+        public void SetShowBrand(bool on)
+        {
+            showBrand = on;
+            SaveSettings();
+            UpdateScale();      // высота панели меняется
+        }
+
+        public bool CfgShowBrand() { return showBrand; }
+
+        // мини-график FPS (как в Steam)
+        public void SetShowGraph(bool on)
+        {
+            showGraph = on;
+            SaveSettings();
+            UpdateScale();      // место под график учитывается в размере
+            Render();
+        }
+
+        public bool CfgShowGraph() { return showGraph; }
+
         // режим FPS: false = PresentMon (по умолчанию), true = RTSS (RivaTuner)
         public void SetFpsRtss(bool on)
         {
@@ -1826,6 +2624,20 @@ namespace Framex
 
         public bool CfgFpsRtss() { return fpsRtss; }
 
+        // инъекция DLL в эксклюзивный fullscreen — только явная галка,
+        // по умолчанию выкл (VAC-риск — предупреждаем в UI)
+        public void SetInject(bool on)
+        {
+            injectDll = on;
+            SaveSettings();
+            PresentMonFps.Log("inject mode: " + (on ? "ON" : "OFF"));
+            if (on) FsHint.Reset();   // уже просмотренные fullscreen-окна — проверить заново
+        }
+
+        public bool CfgInject() { return injectDll; }
+        // для FsHint (static): инъекция включена?
+        public static bool InjectOn { get { return injectDll; } }
+
         // RivaTuner запускается строго по галке «Режим RTSS» — никогда сам по себе
         static void EnsureRtss()
         {
@@ -1838,9 +2650,10 @@ namespace Framex
                     return;
                 }
                 string[] cands = {
+                    Environment.ExpandEnvironmentVariables(@"%ProgramFiles(x86)%\RivaTuner Statistics Server\RTSS.exe"),
+                    Environment.ExpandEnvironmentVariables(@"%ProgramFiles%\RivaTuner Statistics Server\RTSS.exe"),
                     Environment.ExpandEnvironmentVariables(@"%ProgramFiles(x86)%\RTSS\RTSS.exe"),
-                    Environment.ExpandEnvironmentVariables(@"%ProgramFiles%\RTSS\RTSS.exe"),
-                    @"C:\Program Files (x86)\RTSS\RTSS.exe"
+                    Environment.ExpandEnvironmentVariables(@"%ProgramFiles%\RTSS\RTSS.exe")
                 };
                 foreach (string c in cands)
                 {
@@ -1930,6 +2743,7 @@ namespace Framex
                 if (fps < 0) fps = RtssFps.Read();  // пассивный фолбэк
             }
             sFps = fps >= 0 ? string.Format("{0:0}", fps) : "--";
+            PushFps(fps);                   // история для мини-графика
 
             bool ok;
             sGpu = GpuNvml.Read(out ok);
@@ -1991,6 +2805,8 @@ namespace Framex
                     if (cnt == 0) { sum = 60f; cnt = 1; }
                     float bw = (float)Math.Ceiling(mg.MeasureString(BrandText, font).Width);
                     nw = (int)Math.Ceiling(sum + bw + gapH * cnt) + 2 * padX;
+                    // место под мини-график справа (как в UpdateScale)
+                    if (showGraph) nw += gapH + GraphW;
                     nh = (int)Math.Ceiling(mg.MeasureString("FPS  8888", font).Height) + 16;
                 }
                 else
@@ -2009,6 +2825,9 @@ namespace Framex
                     if (bw > mw) mw = bw;
                     float lhPx = font.GetHeight(mg);
                     nw = (int)Math.Ceiling(mw) + 22;
+                    // график встаёт справа от строки FPS — расширяем панель,
+                    // иначе он ложится поверх цифр (Render сжимает окно)
+                    if (showGraph) nw += gapH + GraphW;
                     nh = (int)Math.Ceiling(padT + n * lhPx + (n - 1) * gapV +
                          brandGap + lhPx + padB);
                 }
@@ -2042,21 +2861,23 @@ namespace Framex
                         case 1:     // Без фона: только текст + мягкая тень
                             break;
 
-                        case 2:     // Стекло: светлая полупрозрачная панель
+                        case 2:     // Минимал: почти прозрачный фон + хайрлайн-рамка
                             using (var path = RoundRect(panel, r))
-                            using (var bg = new SolidBrush(Color.FromArgb(195, 238, 240, 244)))
+                            using (var bg = new SolidBrush(Color.FromArgb(60, 10, 10, 14)))
                                 g.FillPath(bg, path);
                             using (var path = RoundRect(panel, r))
-                            using (var pen = new Pen(Color.FromArgb(120, 255, 255, 255), 1f))
+                            using (var pen = new Pen(Color.FromArgb(150, 255, 255, 255), 1f))
                                 g.DrawPath(pen, path);
                             break;
 
-                        case 3:     // Неон: тёмная панель + светящаяся рамка
+                        case 3:     // Стекло: тёмный градиент + тонкая светлая рамка,
+                                    // текст — с металлическим бликом (см. DrawText)
                             using (var path = RoundRect(panel, r))
-                            using (var bg = new SolidBrush(Color.FromArgb(185, 8, 8, 12)))
+                            using (var bg = new LinearGradientBrush(panel,
+                                Color.FromArgb(165, 46, 48, 56), Color.FromArgb(140, 16, 17, 22), 90f))
                                 g.FillPath(bg, path);
                             using (var path = RoundRect(panel, r))
-                            using (var pen = new Pen(Color.FromArgb(230, 0, 255, 220), 2f))
+                            using (var pen = new Pen(Color.FromArgb(110, 255, 255, 255), 1f))
                                 g.DrawPath(pen, path);
                             break;
 
@@ -2074,7 +2895,8 @@ namespace Framex
                             break;
                     }
 
-                    bool shadow = (styleIdx == 1);   // Без фона — читаемость на любом фоне
+                    // тень текста — на прозрачных стилях (чтобы читалось на любом фоне)
+                    bool shadow = (styleIdx == 1 || styleIdx == 2);
 
                     float lh = font.GetHeight(g);
 
@@ -2089,7 +2911,10 @@ namespace Framex
                             DrawText(g, txtH[i], x, y, LineColor(i), shadow);
                             x += g.MeasureString(txtH[i], font).Width + gapH;
                         }
-                        DrawText(g, BrandText, x, y, BrandColor(), shadow);
+                        if (showBrand)
+                            DrawText(g, BrandText, x, y, BrandColor(), shadow);
+                        if (showGraph)
+                            DrawGraph(g, w - padX - GraphW, (h - GraphH) / 2f);
                     }
                     else
                     {
@@ -2101,7 +2926,10 @@ namespace Framex
                             y += lh + gapV;
                         }
                         // FRAMEX сразу под последней строкой
-                        DrawText(g, BrandText, padX, y - gapV + brandGap, BrandColor(), shadow);
+                        if (showBrand)
+                            DrawText(g, BrandText, padX, y - gapV + brandGap, BrandColor(), shadow);
+                        if (showGraph)
+                            DrawGraph(g, w - padX - GraphW, padT);
                     }
                 }
                 Present(bits, w, h);
@@ -2113,7 +2941,6 @@ namespace Framex
         {
             switch (styleIdx)
             {
-                case 2: return colGlass;
                 case 4: return colClassic;
                 default: return colDefault;
             }
@@ -2131,16 +2958,70 @@ namespace Framex
             return p;
         }
 
+        // мини-график FPS как в Steam: залитая область с ярким верхом
+        void DrawGraph(Graphics g, float x, float y)
+        {
+            if (fpsHistN < 2) return;
+            const float gw = GraphW, gh = GraphH;
+
+            // фон — лёгкая подложка, чтобы график читался на любом стиле панели
+            using (var bg = new SolidBrush(Color.FromArgb(40, 0, 0, 0)))
+                g.FillRectangle(bg, x, y, gw, gh);
+
+            // точки истории (слева — старые, справа — новые)
+            float max = fpsHistMax > 1f ? fpsHistMax : 1f;
+            int n = fpsHistN;
+            var pts = new PointF[n];
+            for (int i = 0; i < n; i++)
+            {
+                int idx = (fpsHistI - n + i + GraphPts * 2) % GraphPts;
+                float px = x + gw * i / (n - 1);
+                float py = y + gh - (fpsHist[idx] / max) * (gh - 2f) - 1f;
+                pts[i] = new PointF(px, py);
+            }
+
+            // заливка под кривой (полупрозрачный цвет FPS-строки)
+            Color c = LineColor(0);
+            using (var area = new GraphicsPath())
+            {
+                area.AddLines(pts);
+                area.AddLine(pts[n - 1].X, y + gh, pts[0].X, y + gh);
+                area.CloseFigure();
+                using (var b = new SolidBrush(Color.FromArgb(90, c.R, c.G, c.B)))
+                    g.FillPath(b, area);
+            }
+
+            // сама линия — яркая, поверх заливки
+            using (var pen = new Pen(Color.FromArgb(Math.Min(255, c.A + 40), c.R, c.G, c.B), 1.5f))
+                g.DrawLines(pen, pts);
+        }
+
         void DrawText(Graphics g, string text, float x, float y, Color c, bool shadow)
         {
             if (shadow)
             {
-                // soft dark halo so text stays readable on any wallpaper
-                using (var b = new SolidBrush(Color.FromArgb(190, 0, 0, 0)))
+                // soft dark halo so text stays readable on any wallpaper;
+                // halo гаснет вместе с прозрачностью самой строки
+                int sa = c.A;
+                using (var b = new SolidBrush(Color.FromArgb(sa * 190 / 255, 0, 0, 0)))
                     g.DrawString(text, font, b, x + 1f, y + 1f);
-                using (var b = new SolidBrush(Color.FromArgb(140, 0, 0, 0)))
+                using (var b = new SolidBrush(Color.FromArgb(sa * 140 / 255, 0, 0, 0)))
                     g.DrawString(text, font, b, x - 1f, y + 1f);
             }
+
+            if (styleIdx == 3)
+            {
+                // «Стекло»: металлический блик — вертикальный градиент
+                // от осветлённого цвета к исходному (как полированный металл)
+                SizeF sz = g.MeasureString(text, font);
+                var rc = new RectangleF(x, y, sz.Width + 1f, font.GetHeight(g));
+                Color top = Color.FromArgb(c.A,
+                    Math.Min(255, c.R + 90), Math.Min(255, c.G + 90), Math.Min(255, c.B + 90));
+                using (var br = new LinearGradientBrush(rc, top, c, 90f))
+                    g.DrawString(text, font, br, x, y);
+                return;
+            }
+
             using (var b = new SolidBrush(c))
                 g.DrawString(text, font, b, x, y);
         }

@@ -2,7 +2,7 @@
 ; Собирается: ISCC.exe "FRAMEX Setup.iss"
 
 #define MyAppName "FRAMEX"
-#define MyAppVersion "1.1"
+#define MyAppVersion "1.2"
 #define MyAppPublisher "SH9"
 #define MyAppExeName "FRAMEX.exe"
 
@@ -39,8 +39,10 @@ Name: "startup"; Description: "Запускать вместе с Windows"; Flag
 Source: "D:\FRAMEX\FRAMEX.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; все DLL — в подпапку lib (exe подхватывает их оттуда сам)
 Source: "D:\FRAMEX\lib\*"; DestDir: "{app}\lib"; Flags: ignoreversion recursesubdirs createallsubdirs
-; PresentMon — основной источник FPS в 1.1 (оверлей запускает его сам)
+; PresentMon — основной источник FPS (оверлей запускает его сам)
 Source: "D:\FRAMEX\presentmon\PresentMon.exe"; DestDir: "{app}\presentmon"; Flags: ignoreversion
+; нативный хук Present/Present1 для эксклюзивного fullscreen (1.2, по умолчанию выключен)
+Source: "D:\FRAMEX\framex_hook.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; лого — для красоты в папке программы
 Source: "D:\FRAMEX\logo\framex.ico"; DestDir: "{app}\logo"; Flags: ignoreversion
 ; логотип в шапке окна настроек (ищется рядом с exe: logo\new.png)
