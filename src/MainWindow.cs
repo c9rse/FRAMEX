@@ -22,7 +22,7 @@ namespace Framex
         GButton[] styB = new GButton[5];
         GButton[] linB = new GButton[4];
         GButton[] colB = new GButton[4];
-        TrackBar[] alphaTr = new TrackBar[4];
+        AlphaSlider[] alphaTr = new AlphaSlider[4];
         Label[] alphaVal = new Label[4];
         GButton brandBtn;
         GButton graphBtn;
@@ -167,6 +167,7 @@ namespace Framex
             MainWindowPalette.CardTop = CARD_T;
             MainWindowPalette.CardBottom = CARD_B;
             MainWindowPalette.CardBorder = CARD_EDGE;
+            MainWindowPalette.SliderTrack = SILVER;
             MainWindowPalette.CardHighlight = CARD_SHINE;
             NavButton.SetPalette(Light);
             GButton.SetPalette(Light);
@@ -229,9 +230,9 @@ namespace Framex
             {
                 if (IsDisposed || !Visible || app == null) return;
                 DarkenScrollbars();   // скроллбары могли появиться позже — перекрашиваем
-                if (diagText != null && sel == 2)
+                if (diagText != null && sel == 3)
                     diagText.Text = string.Join(Environment.NewLine, OverlayForm.DiagLines());
-                if (sysBox != null && sel == 3)
+                if (sysBox != null && sel == 4)
                 {
                     string text = SysInfo.Text();
                     if (sysBox.Text != text) sysBox.Text = text;
@@ -404,8 +405,8 @@ namespace Framex
             flow.Padding = new Padding(12, 8, 12, 14);
             side.Controls.Add(flow);
 
-            string[] names = { "Расположение", "Стилизация", "Диагностика", "О программе" };
-            int[] icons = { 0, 3, 7, 9 };
+            string[] names = { "Расположение", "Стилизация", "Цвет и прозрачность", "Диагностика", "О программе" };
+            int[] icons = { 0, 3, 6, 7, 9 };
             nav = new Button[names.Length + 1];
 
             for (int i = 0; i < names.Length; i++)
@@ -492,11 +493,12 @@ namespace Framex
             content.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             Controls.Add(content);
 
-            page = new Panel[4];
+            page = new Panel[5];
             page[0] = BuildPos();
             page[1] = BuildStyling();
-            page[2] = BuildDiag();
-            page[3] = BuildAbout();
+            page[2] = BuildColors();
+            page[3] = BuildDiag();
+            page[4] = BuildAbout();
 
             for (int i = 0; i < page.Length; i++)
             {
@@ -614,7 +616,7 @@ namespace Framex
             Panel p = NewPage("Расположение на экране", "Выберите место, в котором оверлей будет отображаться поверх окон");
             Panel scroll = NewScrollArea(p, 88);
             int cardWidth = Math.Max(650, scroll.ClientSize.Width - 16);
-            CardPanel card = NewCard(scroll, 4, 4, cardWidth, 438);
+            CardPanel card = NewCard(scroll, 4, 4, cardWidth, 392);
 
             Sec(card, "Положение панели", 24);
             int buttonWidth = (cardWidth - 76) / 2;
@@ -634,16 +636,15 @@ namespace Framex
                     });
             }
 
-            Note(card, "Положение можно изменить в любой момент — настройка применяется сразу", 260, 28, cardWidth - 60);
-            Div(card, 294, cardWidth - 52);
+            Div(card, 262, cardWidth - 52);
 
-            Sec(card, "Расположение показателей", 316);
+            Sec(card, "Расположение показателей", 284);
             string[] layouts = { "В столбик", "В строку" };
             int layoutWidth = (cardWidth - 76) / 2;
             for (int i = 0; i < 2; i++)
             {
                 int index = i;
-                layB[i] = MakeOption(card, layouts[i], 26 + i * (layoutWidth + 14), 350, layoutWidth, 40,
+                layB[i] = MakeOption(card, layouts[i], 26 + i * (layoutWidth + 14), 318, layoutWidth, 40,
                     delegate
                     {
                         if (sync) return;
@@ -664,7 +665,7 @@ namespace Framex
             string[] lines = { "FPS", "GPU", "CPU", "RAM" };
 
             // Основные настройки панели
-            CardPanel displayCard = NewCard(scroll, 4, 4, cardWidth, 252);
+            CardPanel displayCard = NewCard(scroll, 4, 4, cardWidth, 240);
             Sec(displayCard, "Размер панели", 22);
             string[] sizes = { "Мелкая", "Обычная", "Крупная", "Очень крупная" };
             int sizeGap = 10;
@@ -709,7 +710,6 @@ namespace Framex
                     app.SetShowGraph(!app.CfgShowGraph());
                     RefreshUi();
                 });
-            Note(displayCard, "Должна оставаться включённой хотя бы одна строка показателей", 222, 28, cardWidth - 56);
 
             // Шрифты и визуальные стили
             List<string> availableFonts = new List<string>();
@@ -717,8 +717,10 @@ namespace Framex
                 if (OverlayForm.FontExists(fontName)) availableFonts.Add(fontName);
             fonB.Clear();
             int fontRows = (availableFonts.Count + 2) / 3;
-            int fontCardHeight = 240 + fontRows * 42;
-            int fontCardY = 270;
+            int fontCardY = 258;
+            int fontsBottom = 46 + fontRows * 42;   // нижний край кнопок шрифтов
+            int divY = fontsBottom + 18;
+            int fontCardHeight = divY + 114;
             CardPanel fontCard = NewCard(scroll, 4, fontCardY, cardWidth, fontCardHeight);
             Sec(fontCard, "Шрифт", 22);
 
@@ -743,17 +745,15 @@ namespace Framex
                 fonB.Add(button);
             }
 
-            int styleY = 62 + fontRows * 42 + 14;
-            Note(fontCard, "Доступные моноширинные шрифты системы", styleY - 5, 28, cardWidth - 56);
-            Div(fontCard, styleY + 24, cardWidth - 52);
-            Sec(fontCard, "Стиль оформления", styleY + 42);
+            Div(fontCard, divY, cardWidth - 52);
+            Sec(fontCard, "Стиль оформления", divY + 22);
             string[] styles = { "По умолчанию", "Без фона", "Минимал", "Стекло", "Классика" };
             int styleGap = 8;
             int styleWidth = (cardWidth - 76 - styleGap * 4) / 5;
             for (int i = 0; i < 5; i++)
             {
                 int index = i;
-                styB[i] = MakeOption(fontCard, styles[i], 26 + i * (styleWidth + styleGap), styleY + 72,
+                styB[i] = MakeOption(fontCard, styles[i], 26 + i * (styleWidth + styleGap), divY + 54,
                     styleWidth, 36,
                     delegate
                     {
@@ -762,10 +762,21 @@ namespace Framex
                         RefreshUi();
                     });
             }
-            Note(fontCard, "Стиль меняет оформление фона и рамки оверлея", styleY + 114, 28, cardWidth - 56);
 
-            // Цвет и прозрачность
-            int colorCardY = fontCardY + fontCardHeight + 18;
+            scroll.AutoScrollMinSize = new Size(cardWidth + 12, fontCardY + fontCardHeight + 12);
+            return p;
+        }
+
+        // ---------------- СТРАНИЦА 3: ЦВЕТ И ПРОЗРАЧНОСТЬ ----------------
+        Panel BuildColors()
+        {
+            Panel p = NewPage("Цвет и прозрачность", "Цвета показателей и прозрачность строк оверлея");
+            Panel scroll = NewScrollArea(p, 88);
+            int cardWidth = Math.Max(650, scroll.ClientSize.Width - 16);
+            string[] lines = { "FPS", "GPU", "CPU", "RAM" };
+            int sizeGap = 10;
+
+            int colorCardY = 4;
             CardPanel colorCard = NewCard(scroll, 4, colorCardY, cardWidth, 326);
             Sec(colorCard, "Цвет показателей", 22);
             int colorWidth = (cardWidth - 76 - sizeGap * 3) / 4;
@@ -806,16 +817,13 @@ namespace Framex
                 label.Location = new Point(28, y);
                 colorCard.Controls.Add(label);
 
-                TrackBar track = new TrackBar();
+                AlphaSlider track = new AlphaSlider();
                 track.Minimum = 0;
                 track.Maximum = 255;
                 track.Value = Math.Max(0, Math.Min(255, app.CfgLineAlpha(i)));
-                track.TickStyle = TickStyle.None;
-                track.AutoSize = false;
                 track.Size = new Size(Math.Max(180, Math.Min(430, cardWidth - 190)), 26);
                 track.Location = new Point(78, y - 2);
                 track.BackColor = PAGE;
-                track.ForeColor = SILVER;
                 alphaTr[i] = track;
                 colorCard.Controls.Add(track);
 
@@ -944,7 +952,7 @@ namespace Framex
             card.Controls.Add(description);
 
             Label version = new Label();
-            version.Text = Loc.T("Версия 1.2");
+            version.Text = Loc.T("Версия 1.2.1");
             version.ForeColor = DIM;
             version.BackColor = Color.Transparent;
             version.AutoSize = true;
@@ -1110,6 +1118,10 @@ namespace Framex
                             g.DrawEllipse(pen, 2, 2, 13, 13);
                             g.DrawLine(pen, 8.5f, 4, 8.5f, 13);
                             g.DrawLine(pen, 4, 8.5f, 13, 8.5f);
+                            break;
+                        case 6:   // палитра — цвет и прозрачность
+                            g.FillEllipse(brush, 2, 3, 7, 7);
+                            g.DrawEllipse(pen, 8, 7, 7, 7);
                             break;
                         case 7:
                             g.DrawEllipse(pen, 2, 2, 13, 13);
@@ -1285,6 +1297,52 @@ namespace Framex
             return Color.FromArgb(color.A, r, g, b);
         }
 
+        // Нативный Button при каждой перерисовке заливает свой светлый «лицевой»
+        // цвет (ButtonFace ≈ 240,240,240), а наш FillPath закрывает только
+        // скруглённый путь — в углах оставались белые клинья («артефакты по
+        // краям»). Фон рисуем сами: внутри карточки — её градиент, иначе фон родителя.
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            if (Width <= 0 || Height <= 0) return;
+
+            CardPanel card = Parent as CardPanel;
+            if (card != null && card.Height > 0)
+            {
+                float h = card.Height;
+                Color under = card.Parent != null ? card.Parent.BackColor : card.BackColor;
+                Color c0 = MixCard(under, (float)Top / h);
+                Color c1 = MixCard(under, (float)Bottom / h);
+                Rectangle r = new Rectangle(0, 0, Width, Height);
+                using (LinearGradientBrush lb = new LinearGradientBrush(r, c0, c1, 90f))
+                    e.Graphics.FillRectangle(lb, ClientRectangle);
+                return;
+            }
+
+            Color bg = BackColor.A == 255 ? BackColor : (Parent != null ? Parent.BackColor : BackColor);
+            if (bg.A == 0) bg = Color.FromArgb(18, 18, 20);
+            using (SolidBrush b = new SolidBrush(bg))
+                e.Graphics.FillRectangle(b, 0, 0, Width, Height);
+        }
+
+        // цвет вертикального градиента карточки (CardTop -> CardBottom, альфа 247)
+        // поверх подложки — та же формула, что у CardPanel.OnPaint
+        static Color MixCard(Color under, float t)
+        {
+            if (t < 0f) t = 0f;
+            if (t > 1f) t = 1f;
+            Color top = MainWindowPalette.CardTop;
+            Color bottom = MainWindowPalette.CardBottom;
+            float a = top.A / 255f;
+            float inv = 1f - a;
+            int r = (int)Math.Round((top.R + (bottom.R - top.R) * t) * a + under.R * inv);
+            int g = (int)Math.Round((top.G + (bottom.G - top.G) * t) * a + under.G * inv);
+            int b = (int)Math.Round((top.B + (bottom.B - top.B) * t) * a + under.B * inv);
+            return Color.FromArgb(255,
+                Math.Max(0, Math.Min(255, r)),
+                Math.Max(0, Math.Min(255, g)),
+                Math.Max(0, Math.Min(255, b)));
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -1367,6 +1425,106 @@ namespace Framex
         }
     }
 
+    // ---------------- СЛАЙДЕР ПРОЗРАЧНОСТИ ----------------
+    // Нативный TrackBar при скролле страницы перерисовывал свой белый фон
+    // (видно на записи экрана: блок слайдеров мигал) — рисуем свой, он
+    // перерисовывается без белой вспышки и выглядит как весь остальной UI.
+    class AlphaSlider : Panel
+    {
+        int min = 0, max = 255, val = 0;
+        bool drag;
+        const int INSET = 9;
+
+        public event EventHandler ValueChanged;
+
+        public int Minimum
+        {
+            get { return min; }
+            set { min = value; Invalidate(); }
+        }
+
+        public int Maximum
+        {
+            get { return max; }
+            set { max = value; Invalidate(); }
+        }
+
+        public int Value
+        {
+            get { return val; }
+            set
+            {
+                int v = value;
+                if (v < min) v = min;
+                if (v > max) v = max;
+                if (v == val) return;
+                val = v;
+                Invalidate();
+                if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+            }
+        }
+
+        public AlphaSlider()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            Height = 26;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            int cy = Height / 2;
+            int trackW = Math.Max(1, Width - INSET * 2);
+            using (SolidBrush b = new SolidBrush(MainWindowPalette.SliderTrack))
+                g.FillRectangle(b, new Rectangle(INSET, cy - 1, trackW, 3));
+
+            int span = Math.Max(1, max - min);
+            int x = (int)((long)trackW * (val - min) / span);
+            int thumbH = Math.Min(18, Height - 6);
+            Rectangle thumb = new Rectangle(INSET + x - 5, cy - thumbH / 2, 10, thumbH);
+            if (thumb.X < 0) thumb.X = 0;
+            if (thumb.Right > Width) thumb.X = Width - thumb.Width;
+            using (GraphicsPath path = Rounding.Rect(thumb, 4))
+            using (SolidBrush b = new SolidBrush(MainWindowPalette.SliderThumb))
+                g.FillPath(b, path);
+        }
+
+        void SetFromX(int x)
+        {
+            int span = Math.Max(1, Width - INSET * 2);
+            int p = x - INSET;
+            if (p < 0) p = 0;
+            if (p > span) p = span;
+            Value = min + (int)((long)(max - min) * p / span);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            drag = true;
+            Capture = true;
+            SetFromX(e.X);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (drag) SetFromX(e.X);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            drag = false;
+            Capture = false;
+        }
+    }
+
     // ---------------- СКРОЛЛ-ПАНЕЛЬ ----------------
     // Системный скроллбар WinForms в тёмной теме либо белый, либо не виден —
     // рисуем свою чёрную полосу. Появляется только когда контент не влезает.
@@ -1445,13 +1603,26 @@ namespace Framex
         {
             base.OnScroll(se);
             Invalidate();
+            InvalidateCards();
         }
 
         // WinForms не всегда поднимает OnScroll при AutoScroll — ловим сообщения окна
         protected override void WndProc(ref Message m)
         {
             base.WndProc(ref m);
-            if (m.Msg == 0x0115 || m.Msg == 0x020A) Invalidate();  // WM_VSCROLL, WM_MOUSEWHEEL
+            if (m.Msg == 0x0115 || m.Msg == 0x020A) { Invalidate(); InvalidateCards(); }  // WM_VSCROLL, WM_MOUSEWHEEL
+        }
+
+        // При скролле дочерние карточки сдвигаются, и их область наверху остаётся
+        // неперерисованной до следующего кадра (видна белая кромка — «мигание»).
+        // Инвалидируем и сразу, синхронно, перерисовываем каждую карточку.
+        void InvalidateCards()
+        {
+            foreach (Control c in Controls)
+            {
+                c.Invalidate();
+                c.Update();
+            }
         }
 
         protected override void OnLayout(LayoutEventArgs levent)
@@ -1482,6 +1653,7 @@ namespace Framex
         {
             base.OnMouseWheel(e);
             Invalidate();
+            InvalidateCards();
         }
     }
 
@@ -1492,6 +1664,8 @@ namespace Framex
         public static Color CardBottom = Color.FromArgb(247, 24, 24, 28);
         public static Color CardBorder = Color.FromArgb(62, 255, 255, 255);
         public static Color CardHighlight = Color.FromArgb(28, 255, 255, 255);
+        public static Color SliderTrack = Color.FromArgb(190, 199, 213);
+        public static Color SliderThumb = Color.FromArgb(0, 122, 215);
     }
 
     static class Rounding

@@ -75,6 +75,11 @@ namespace Framex
                 { "Цвет",                   new[]{"Color", "Couleur", "颜色"} },
                 { "Диагностика",            new[]{"Diagnostics", "Diagnostics", "诊断"} },
                 { "Стилизация",             new[]{"Styling", "Style et couleurs", "样式设置"} },
+                { "Цвет и прозрачность",    new[]{"Color & transparency", "Couleur et transparence", "颜色与透明度"} },
+                { "Цвета показателей и прозрачность строк оверлея",
+                                          new[]{"Metric colors and line transparency",
+                                                "Couleurs des métriques et transparence des lignes",
+                                                "指标颜色与行透明度"} },
                 { "О системе",              new[]{"System", "Système", "系统信息"} },
                 { "О программе",            new[]{"About", "À propos", "关于"} },
                 { "Светлая тема",           new[]{"Light theme", "Thème clair", "浅色主题"} },
@@ -140,6 +145,9 @@ namespace Framex
                                                 "背景与边框外观"} },
 
                 // --- цвет/прозрачность ---
+                { "Цвет показателей",        new[]{"Metric colors", "Couleurs des métriques", "指标颜色"} },
+                { "Прозрачность строк",      new[]{"Line transparency", "Transparence des lignes", "行透明度"} },
+                { "Сбросить цвета",          new[]{"Reset colors", "Réinitialiser les couleurs", "重置颜色"} },
                 { "Сбросить (по стилю)",    new[]{"Reset (by style)", "Réinitialiser (style)", "重置（按样式）"} },
                 { "Прозрачность строки",    new[]{"Line transparency", "Transparence de la ligne", "行透明度"} },
                 { "100% — полная непрозрачность, меньше — строка тускнеет",
@@ -173,7 +181,7 @@ namespace Framex
                                           new[]{"FRAMEX — an overlay monitor that floats above all windows.\r\nFPS, GPU, CPU, RAM and temperatures always in view.",
                                                 "FRAMEX — un moniteur en surplomb au-dessus de toutes les fenêtres.\r\nFPS, GPU, CPU, RAM et températures toujours visibles.",
                                                 "FRAMEX — 悬浮在所有窗口之上的监控覆盖层。\r\nFPS、GPU、CPU、RAM 与温度始终可见。"} },
-                { "Версия 1.2",            new[]{"Version 1.2", "Version 1.2", "版本 1.2"} },
+                { "Версия 1.2.1",          new[]{"Version 1.2.1", "Version 1.2.1", "版本 1.2.1"} },
 
                 // --- язык ---
                 { "Язык",                  new[]{"Language", "Langue", "语言"} },
