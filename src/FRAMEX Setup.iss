@@ -2,7 +2,7 @@
 ; Собирается: ISCC.exe "FRAMEX Setup.iss"
 
 #define MyAppName "FRAMEX"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.2.2"
 #define MyAppPublisher "SH9"
 #define MyAppExeName "FRAMEX.exe"
 

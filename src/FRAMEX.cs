@@ -16,13 +16,29 @@ namespace Framex
     static class Program
     {
         internal static bool OpenSettings;   // временный ключ --settings (проверка окна)
+        internal static System.Threading.Mutex Mtx;   // для перезапуска от админа
+
+        // освободить мьютекс единого экземпляра — вызывается ПЕРЕД запуском
+        // повышенной копии, иначе она увидит занятый мьютекс и выйдет
+        internal static void ReleaseInstance()
+        {
+            try
+            {
+                if (Mtx != null) { Mtx.Dispose(); Mtx = null; }
+            }
+            catch (Exception) { }
+        }
 
         [STAThread]
         static void Main(string[] argv)
         {
+            bool relaunch = false;
             if (argv != null)
                 foreach (string a in argv)
+                {
                     if (a == "--settings") OpenSettings = true;
+                    if (a == "--relaunch") relaunch = true;
+                }
 
             Loc.Load();      // язык интерфейса (реестр / язык системы)
 
@@ -37,11 +53,24 @@ namespace Framex
                 return null;
             };
 
-            bool created;
-            using (var mtx = new System.Threading.Mutex(false, "FRAMEX_SingleInstance", out created))
+            bool created = false;
+            System.Threading.Mutex mtx = null;
+            // при перезапуске от админа старая копия ещё держит мьютекс —
+            // ждём до 6 секунд, пока она освободит его
+            for (int i = 0; i < 60; i++)
             {
-                if (!created) return;
+                mtx = new System.Threading.Mutex(false, "FRAMEX_SingleInstance", out created);
+                if (created) break;
+                mtx.Dispose();
+                mtx = null;
+                if (!relaunch) return;
+                System.Threading.Thread.Sleep(100);
+            }
+            if (!created) return;
+            Mtx = mtx;
 
+            using (mtx)
+            {
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
                 Application.Run(new OverlayForm());
@@ -157,6 +186,7 @@ namespace Framex
 
                 // --- диагностика ---
                 { "Режим RTSS (RivaTuner)", new[]{"RTSS mode (RivaTuner)", "Mode RTSS (RivaTuner)", "RTSS 模式（RivaTuner）"} },
+                { "Авто",                  new[]{"Auto", "Auto", "自动"} },
                 { "PresentMon — по умолчанию.",
                                           new[]{"PresentMon — the default.", "PresentMon — par défaut.", "PresentMon — 默认。"} },
                 { "Инъекция (эксклюзивный fullscreen)",
@@ -176,12 +206,36 @@ namespace Framex
                 { "Копировать отчёт",       new[]{"Copy report", "Copier le rapport", "复制报告"} },
                 { "Скопировано",            new[]{"Copied", "Copié", "已复制"} },
 
+                // --- запуск от админа (температура CPU / SMBus) ---
+                { "Запуск от админа",       new[]{"Run as admin", "Exécuter en admin", "以管理员运行"} },
+                { "От администратора",      new[]{"Elevated", "Administrateur", "已提权"} },
+                { "RivaTuner не найден. Скачать и установить его сейчас?",
+                                          new[]{"RivaTuner not found. Download and install it now?",
+                                                "RivaTuner introuvable. Le télécharger et l'installer maintenant ?",
+                                                "未找到 RivaTuner。现在下载并安装吗？"} },
+                { "Не удалось скачать или установить RivaTuner: ",
+                                          new[]{"Failed to download or install RivaTuner: ",
+                                                "Échec du téléchargement ou de l'installation de RivaTuner : ",
+                                                "下载或安装 RivaTuner 失败："} },
+                { "Скачайте его вручную и запустите установщик ещё раз.",
+                                          new[]{"Download it manually and run the installer again.",
+                                                "Téléchargez-le manuellement et relancez l'installateur.",
+                                                "请手动下载并重新运行安装程序。"} },
+                { "Не удалось запустить от имени администратора: ",
+                                          new[]{"Failed to run as administrator: ",
+                                                "Échec de l'exécution en administrateur : ",
+                                                "以管理员身份运行失败："} },
+                { "Температура CPU недоступна без прав администратора. Перезапустить FRAMEX от имени администратора?",
+                                          new[]{"CPU temperature is unavailable without administrator rights. Restart FRAMEX as administrator?",
+                                                "La température du CPU est indisponible sans droits administrateur. Redémarrer FRAMEX en administrateur ?",
+                                                "没有管理员权限无法读取 CPU 温度。要以管理员身份重启 FRAMEX 吗？"} },
+
                 // --- о программе ---
                 { "FRAMEX — оверлей-мониторинг поверх всех окон.\r\nFPS, GPU, CPU, RAM и температуры всегда на виду.",
                                           new[]{"FRAMEX — an overlay monitor that floats above all windows.\r\nFPS, GPU, CPU, RAM and temperatures always in view.",
                                                 "FRAMEX — un moniteur en surplomb au-dessus de toutes les fenêtres.\r\nFPS, GPU, CPU, RAM et températures toujours visibles.",
                                                 "FRAMEX — 悬浮在所有窗口之上的监控覆盖层。\r\nFPS、GPU、CPU、RAM 与温度始终可见。"} },
-                { "Версия 1.2.1",          new[]{"Version 1.2.1", "Version 1.2.1", "版本 1.2.1"} },
+                { "Версия 1.2.2",          new[]{"Version 1.2.2", "Version 1.2.2", "版本 1.2.2"} },
 
                 // --- язык ---
                 { "Язык",                  new[]{"Language", "Langue", "语言"} },
@@ -223,6 +277,12 @@ namespace Framex
                                                 "LibreHW sans admin, WMI ne répond pas non plus",
                                                 "LibreHW 无管理员权限，WMI 也无数据"} },
                 { "вендор неизвестен",      new[]{"unknown vendor", "fabricant inconnu", "未知厂商"} },
+                { "Права:",                 new[]{"Rights:", "Droits :", "权限："} },
+                { "администратор",          new[]{"administrator", "administrateur", "管理员"} },
+                { "без администратора — температура CPU может быть недоступна",
+                                          new[]{"no admin — CPU temperature may be unavailable",
+                                                "sans admin — la température CPU peut être indisponible",
+                                                "非管理员 — CPU 温度可能不可用"} },
 
                 // --- статусы PresentMon / RTSS ---
                 { "запущен",                new[]{"running", "en cours", "运行中"} },
@@ -977,6 +1037,23 @@ namespace Framex
             get { lock (sync) { return lastMode; } }
         }
 
+        // источник мёртв? процесса нет дольше seconds, либо данных
+        // (заголовка CSV) так и не пришло с момента старта
+        public static bool Dead(int seconds)
+        {
+            try
+            {
+                lock (sync)
+                {
+                    if (proc == null) return (DateTime.UtcNow - lastStart).TotalSeconds > seconds;
+                    if (proc.HasExited) return true;
+                    return idxPid < 0 &&
+                        (DateTime.UtcNow - lastStart).TotalSeconds > seconds;
+                }
+            }
+            catch (Exception) { return true; }
+        }
+
         public static void Log(string msg)
         {
             try
@@ -1005,8 +1082,16 @@ namespace Framex
         public static void Start()
         {
             if (proc != null && !proc.HasExited) return;
+            lastStart = DateTime.UtcNow;   // иначе без exe повтор каждый тик (шум в логе)
             string exe = FindExe();
-            if (exe == null) return;
+            if (exe == null)
+            {
+                // файл мог съесть антивирус — без него FPS не будет вообще
+                Log("start: PresentMon.exe НЕ НАЙДЕН (" +
+                    System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
+                        @"presentmon\PresentMon.exe") + ")");
+                return;
+            }
             lastStart = DateTime.UtcNow;
             // осиротевший PresentMon от прошлого запуска мешает новому —
             // убиваем своих (только из нашей папки) перед стартом
@@ -1040,10 +1125,23 @@ namespace Framex
                 reader.IsBackground = true;
                 reader.Start();
 
-                // отдельный поток жрёт stderr, иначе процесс может заблокироваться
+                // отдельный поток жрёт stderr, иначе процесс может заблокироваться;
+                // первые строки пишем в лог — там причины «FPS --»
+                // («access denied», «session already running» и т.п.)
                 Thread err = new Thread(delegate()
                 {
-                    try { while (proc != null && !proc.HasExited) proc.StandardError.ReadLine(); }
+                    try
+                    {
+                        int n = 0;
+                        while (proc != null && !proc.HasExited && n < 40)
+                        {
+                            string s = proc.StandardError.ReadLine();
+                            if (s == null) break;
+                            if (s.Trim().Length > 0) { Log("pm_err: " + s); n++; }
+                        }
+                        while (proc != null && !proc.HasExited)
+                            proc.StandardError.ReadLine();
+                    }
                     catch (Exception) { }
                 });
                 err.IsBackground = true;
@@ -1871,6 +1969,8 @@ namespace Framex
         bool topmostOn = true;            // «Поверх окон» в трее (галочка)
         int scaleIdx;                     // 0..3
         static bool fpsRtss;              // FPS-режим: false = PresentMon (по умолчанию), true = RTSS
+        static bool fpsAuto;              // авто-переключение источника FPS (по умолчанию ВЫКЛ)
+        int autoDead;                     // тиков подряд без кадров — счётчик для авто-переключения
         static bool injectDll;            // инъекция framex_hook.dll в эксклюзивный fullscreen (по умолчанию выкл)
         int styleIdx;                     // 0..4 (0 = default)
         bool horizontal;                  // false = в столбик, true = в строку
@@ -2051,6 +2151,7 @@ namespace Framex
             object lay = k.GetValue("layout");
             object tm = k.GetValue("topmost");
             object fr = k.GetValue("fpsrtss");
+            object fa = k.GetValue("fpsauto");
             object inj = k.GetValue("inject");
             if (c is int) corner = (int)c;
             if (s is int) scaleIdx = (int)s;
@@ -2059,6 +2160,7 @@ namespace Framex
             if (lay is int) horizontal = ((int)lay != 0);
             if (tm is int) topmostOn = ((int)tm != 0);
             if (fr is int) fpsRtss = ((int)fr != 0);
+            if (fa is int) fpsAuto = ((int)fa != 0);   // авто-переключение — по умолчанию выкл
             if (inj is int) injectDll = ((int)inj != 0);   // по умолчанию выкл — только явное включение
             object br = k.GetValue("brand");
             object gr = k.GetValue("graph");
@@ -2112,6 +2214,7 @@ namespace Framex
                     k.SetValue("layout", horizontal ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("topmost", topmostOn ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("fpsrtss", fpsRtss ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
+                    k.SetValue("fpsauto", fpsAuto ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("inject", injectDll ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("brand", showBrand ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
                     k.SetValue("graph", showGraph ? 1 : 0, Microsoft.Win32.RegistryValueKind.DWord);
@@ -2425,6 +2528,9 @@ namespace Framex
         public static string[] DiagLines()
         {
             var l = new List<string>();
+            l.Add(Loc.T("Права:") + " " + (IsElevated()
+                ? Loc.T("администратор")
+                : Loc.T("без администратора — температура CPU может быть недоступна")));
             l.Add(Loc.T("Источник FPS:") + " " + (fpsRtss
                 ? "RTSS (RivaTuner)"
                 : Loc.T("PresentMon (по умолчанию)")));
@@ -2508,6 +2614,68 @@ namespace Framex
 
         // иконка из ресурсов самого exe (вшита через /win32icon)
         static Icon appIcon;
+
+        // запущены ли мы с правами администратора?
+        // LibreHardwareMonitor читает температуру CPU (SMBus/ACPI) только
+        // от админа — без неё на многих платах температуры нет
+        public static bool IsElevated()
+        {
+            try
+            {
+                using (var id = System.Security.Principal.WindowsIdentity.GetCurrent())
+                    return new System.Security.Principal.WindowsPrincipal(id)
+                        .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch (Exception) { return false; }
+        }
+
+        // один раз за жизнь машины спрашиваем про перезапуск от админа
+        // (реестр HKCU\Software\FRAMEX\elevask = 1 — больше не спрашиваем)
+        void AskElevate()
+        {
+            elevAsked = true;
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RegPath, true))
+                    if (k != null && k.GetValue("elevask") != null) return;
+            }
+            catch (Exception) { }
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RegPath))
+                    if (k != null) k.SetValue("elevask", 1);
+            }
+            catch (Exception) { }
+
+            PresentMonFps.Log("cpu temp: нет данных, предложить запуск от админа");
+            DialogResult r = MessageBox.Show(
+                Loc.T("Температура CPU недоступна без прав администратора. Перезапустить FRAMEX от имени администратора?"),
+                "FRAMEX", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (r == DialogResult.Yes) RelaunchElevated();
+        }
+
+        // перезапуск от имени администратора (UAC-запрос):
+        // сначала отпускаем мьютекс, потом поднимаем новую копию
+        public void RelaunchElevated()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(Application.ExecutablePath, "--relaunch");
+                psi.UseShellExecute = true;
+                psi.Verb = "runas";
+                Program.ReleaseInstance();          // иначе новая копия сразу выйдет
+                Process.Start(psi);
+                Environment.Exit(0);
+            }
+            catch (Exception e)
+            {
+                // пользователь отказался в UAC или запустить не удалось
+                PresentMonFps.Log("elevate EX: " + e.Message);
+                MessageBox.Show(Loc.T("Не удалось запустить от имени администратора: ") +
+                    e.Message, "FRAMEX");
+            }
+        }
+
         public static Icon AppIcon()
         {
             if (appIcon == null)
@@ -2618,11 +2786,13 @@ namespace Framex
         public void SetFpsRtss(bool on)
         {
             fpsRtss = on;
+            autoDead = 0;               // ручное переключение — счётчик авто сбрасываем
             SaveSettings();
             if (on)
             {
                 PresentMonFps.Stop();   // не держим ETW-сессию зря
-                EnsureRtss();           // RTSS нужен — запускаем ТОЛЬКО в этот момент
+                EnsureRtss(true);       // RTSS нужен — запускаем ТОЛЬКО в этот момент;
+                                        // нет RivaTuner — предлагаем скачать и ставим
             }
             else
             {
@@ -2631,6 +2801,51 @@ namespace Framex
         }
 
         public bool CfgFpsRtss() { return fpsRtss; }
+
+        // авто-переключение источника FPS: PresentMon молчит → RTSS и наоборот.
+        // Кнопка «Авто» на «Диагностике», по умолчанию ВЫКЛ
+        public void SetFpsAuto(bool on)
+        {
+            fpsAuto = on;
+            autoDead = 0;
+            SaveSettings();
+            PresentMonFps.Log("fps auto: " + (on ? "ON" : "OFF"));
+        }
+
+        public bool CfgFpsAuto() { return fpsAuto; }
+
+        // логика авто-переключения (тик500 мс): источник мёртв10 секунд →
+        // уходим на другой; кулдаун5 минут, чтобы не дёргаться
+        void AutoFps(double fps)
+        {
+            if (fps >= 0 && (fpsRtss || !PresentMonFps.Dead(10))) { autoDead = 0; return; }
+            autoDead++;
+            if (autoDead < 20) return;      // 10 секунд непрерывной тишины
+            autoDead = -600;                // кулдаун ~5 минут
+
+            if (!fpsRtss)
+            {
+                // PresentMon молчит — пробуем RTSS, но только если он есть:
+                // без RivaTuner переключение бессмысленно
+                if (FindRtssExe() == null && RtssFps.Read() < 0)
+                {
+                    PresentMonFps.Log("auto: PresentMon молчит, RTSS не установлен — ждём");
+                    return;
+                }
+                PresentMonFps.Stop();
+                fpsRtss = true;
+                SaveSettings();
+                EnsureRtss(false);          // запускаем установленный RTSS (без диалогов)
+                PresentMonFps.Log("auto: PresentMon молчит10с → переключение на RTSS");
+            }
+            else
+            {
+                fpsRtss = false;
+                SaveSettings();
+                PresentMonFps.Start();
+                PresentMonFps.Log("auto: RTSS молчит10с → переключение на PresentMon");
+            }
+        }
 
         // инъекция DLL в эксклюзивный fullscreen — только явная галка,
         // по умолчанию выкл (VAC-риск — предупреждаем в UI)
@@ -2649,6 +2864,13 @@ namespace Framex
         // RivaTuner запускается строго по галке «Режим RTSS» — никогда сам по себе
         static void EnsureRtss()
         {
+            EnsureRtss(false);
+        }
+
+        // ask=true — пользователь только что включил галку: если RivaTuner
+        // не установлен, предлагаем скачать и ставим его автоматически
+        static void EnsureRtss(bool ask)
+        {
             try
             {
                 foreach (Process p in Process.GetProcessesByName("RTSS"))
@@ -2657,22 +2879,184 @@ namespace Framex
                     PresentMonFps.Log("rtss mode: RTSS уже запущен");
                     return;
                 }
-                string[] cands = {
-                    Environment.ExpandEnvironmentVariables(@"%ProgramFiles(x86)%\RivaTuner Statistics Server\RTSS.exe"),
-                    Environment.ExpandEnvironmentVariables(@"%ProgramFiles%\RivaTuner Statistics Server\RTSS.exe"),
-                    Environment.ExpandEnvironmentVariables(@"%ProgramFiles(x86)%\RTSS\RTSS.exe"),
-                    Environment.ExpandEnvironmentVariables(@"%ProgramFiles%\RTSS\RTSS.exe")
-                };
-                foreach (string c in cands)
+                // RivaTuner уже установлен? — просто запускаем, без скачивания
+                string exe = FindRtssExe();
+                if (exe != null)
                 {
-                    if (!System.IO.File.Exists(c)) continue;
-                    Process.Start(c);
-                    PresentMonFps.Log("rtss mode: RTSS запущен (" + c + ")");
+                    Process.Start(exe);
+                    PresentMonFps.Log("rtss mode: RTSS запущен (" + exe + ")");
                     return;
                 }
-                PresentMonFps.Log("rtss mode: RTSS.exe не найден — установите RivaTuner");
+                PresentMonFps.Log("rtss mode: RTSS.exe не найден");
+                if (ask) OfferRtssDownload();   // нету — только теперь предлагаем скачать
             }
             catch (Exception e) { PresentMonFps.Log("rtss mode: launch EX " + e.Message); }
+        }
+
+        // RivaTuner уже стоит (даже в нестандартной папке) — путь к нему.
+        // НИКОГДА не предлагаем скачать то, что уже установлено
+        static string FindRtssExe()
+        {
+            string[] cands = {
+                Environment.ExpandEnvironmentVariables(@"%ProgramFiles(x86)%\RivaTuner Statistics Server\RTSS.exe"),
+                Environment.ExpandEnvironmentVariables(@"%ProgramFiles%\RivaTuner Statistics Server\RTSS.exe"),
+                Environment.ExpandEnvironmentVariables(@"%ProgramFiles(x86)%\RTSS\RTSS.exe"),
+                Environment.ExpandEnvironmentVariables(@"%ProgramFiles%\RTSS\RTSS.exe")
+            };
+            foreach (string c in cands)
+                if (System.IO.File.Exists(c)) return c;
+
+            // нестандартная установка — смотрим запись «Установка и удаление
+            // программ» (HKLM 32/64 и HKCU), там бывает InstallLocation
+            try
+            {
+                Microsoft.Win32.RegistryView[] views = {
+                    Microsoft.Win32.RegistryView.Registry32,
+                    Microsoft.Win32.RegistryView.Registry64
+                };
+                foreach (Microsoft.Win32.RegistryView v in views)
+                {
+                    using (var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(
+                        Microsoft.Win32.RegistryHive.LocalMachine, v))
+                    {
+                        string p = RtssFromUninstall(baseKey.OpenSubKey(
+                            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"));
+                        if (p != null) return p;
+                    }
+                }
+                using (var baseKey = Microsoft.Win32.RegistryKey.OpenBaseKey(
+                    Microsoft.Win32.RegistryHive.CurrentUser,
+                    Microsoft.Win32.RegistryView.Default))
+                {
+                    string p = RtssFromUninstall(baseKey.OpenSubKey(
+                        @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"));
+                    if (p != null) return p;
+                }
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        // перебор записей удаления: DisplayName содержит "RivaTuner" →
+        // InstallLocation / папка UninstallString + RTSS.exe
+        static string RtssFromUninstall(Microsoft.Win32.RegistryKey key)
+        {
+            if (key == null) return null;
+            using (key)
+            {
+                foreach (string sub in key.GetSubKeyNames())
+                {
+                    try
+                    {
+                        using (Microsoft.Win32.RegistryKey k = key.OpenSubKey(sub))
+                        {
+                            if (k == null) continue;
+                            string name = k.GetValue("DisplayName") as string;
+                            if (name == null ||
+                                name.IndexOf("RivaTuner", StringComparison.OrdinalIgnoreCase) < 0)
+                                continue;
+                            string loc = k.GetValue("InstallLocation") as string;
+                            if (string.IsNullOrEmpty(loc))
+                            {
+                                string un = k.GetValue("UninstallString") as string;
+                                if (!string.IsNullOrEmpty(un))
+                                {
+                                    un = un.Trim().Trim('"');
+                                    loc = System.IO.Path.GetDirectoryName(un);
+                                }
+                            }
+                            if (string.IsNullOrEmpty(loc)) continue;
+                            string exe = System.IO.Path.Combine(loc, "RTSS.exe");
+                            if (System.IO.File.Exists(exe)) return exe;
+                        }
+                    }
+                    catch (Exception) { }
+                }
+            }
+            return null;
+        }
+
+        // ссылка на установщик RivaTuner: зеркало guru3d, которое использует
+        // winget-пакет Guru3D.RTSS (прямой guru3d.com закрыт от ботов)
+        const string RtssZipUrl =
+            "https://ftp.nluug.nl/pub/games/PC/guru3d/afterburner/[Guru3D]-RTSSSetup737Build28314.zip";
+
+        static void OfferRtssDownload()
+        {
+            DialogResult r = MessageBox.Show(
+                Loc.T("RivaTuner не найден. Скачать и установить его сейчас?"),
+                "FRAMEX", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+            if (r != DialogResult.Yes)
+            {
+                PresentMonFps.Log("rtss mode: от установки RivaTuner отказались");
+                return;
+            }
+            var t = new System.Threading.Thread(DownloadRtss);
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        // фоном: скачать zip -> распаковать -> тихая установка (/S) -> запуск RTSS
+        static void DownloadRtss()
+        {
+            try
+            {
+                PresentMonFps.Log("rtss download: " + RtssZipUrl);
+                // старые .NET молча стучатся по TLS1.0 — на современных
+                // серверах это отказ, включаем TLS1.2 явно
+                try
+                {
+                    System.Net.ServicePointManager.SecurityProtocol |=
+                        (System.Net.SecurityProtocolType)3072;   // Tls12
+                }
+                catch (Exception) { }
+
+                string tmp = System.IO.Path.GetTempPath();
+                string zip = System.IO.Path.Combine(tmp, "framex_rtss.zip");
+                string dir = System.IO.Path.Combine(tmp, "framex_rtss");
+                using (var wc = new System.Net.WebClient())
+                {
+                    wc.Headers.Add(System.Net.HttpRequestHeader.UserAgent, "FRAMEX/1.2");
+                    wc.DownloadFile(RtssZipUrl, zip);
+                }
+                PresentMonFps.Log("rtss download: ok, " +
+                    new System.IO.FileInfo(zip).Length + " bytes");
+
+                if (System.IO.Directory.Exists(dir))
+                    System.IO.Directory.Delete(dir, true);
+                System.IO.Compression.ZipFile.ExtractToDirectory(zip, dir);
+
+                string setup = null;
+                foreach (string f in System.IO.Directory.GetFiles(dir, "RTSSSetup*.exe"))
+                {
+                    setup = f;
+                    break;
+                }
+                if (setup == null)
+                    throw new Exception("RTSSSetup*.exe не найден в архиве");
+
+                PresentMonFps.Log("rtss install: " + setup);
+                var psi = new ProcessStartInfo(setup, "/S");   // тихая установка (NSIS)
+                psi.UseShellExecute = true;                    // UAC-повышение при необходимости
+                using (Process p = Process.Start(psi))
+                {
+                    if (p != null) p.WaitForExit();
+                    PresentMonFps.Log("rtss install: exit=" +
+                        (p != null ? p.ExitCode.ToString() : "?"));
+                }
+                if (FindRtssExe() == null)
+                    throw new Exception("установка завершена, но RTSS.exe так и не найден");
+                EnsureRtss(false);      // RivaTuner установлен — запускаем
+            }
+            catch (Exception e)
+            {
+                PresentMonFps.Log("rtss download EX: " + e.Message);
+                MessageBox.Show(
+                    Loc.T("Не удалось скачать или установить RivaTuner: ") + e.Message +
+                    Environment.NewLine +
+                    Loc.T("Скачайте его вручную и запустите установщик ещё раз."),
+                    "FRAMEX");
+            }
         }
 
         public void ResetColors()
@@ -2737,8 +3121,12 @@ namespace Framex
             UpdateScale();      // size differs completely between layouts
         }
 
+        static bool elevAsked;      // про повышение прав спросили уже в этом сеансе
+        int tickN;                  // сколько раз сработал тик (ждём прогрев датчиков)
+
         void OnTick(object sender, EventArgs e)
         {
+            tickN++;
             // источник FPS: PresentMon (по умолчанию) или RTSS — по настройке
             double fps;
             if (fpsRtss)
@@ -2752,6 +3140,7 @@ namespace Framex
             }
             sFps = fps >= 0 ? string.Format("{0:0}", fps) : "--";
             PushFps(fps);                   // история для мини-графика
+            if (fpsAuto) AutoFps(fps);      // авто-переключение источника (по умолчанию выкл)
 
             bool ok;
             sGpu = GpuNvml.Read(out ok);
@@ -2761,6 +3150,12 @@ namespace Framex
             string t = CpuTemp.Read();
             if (t != "--") sCpu += "  " + t;
             sRam = SystemMetrics.RamText(out ok);
+
+            // температуры CPU так и нет, а мы не админ: LibreHardwareMonitor
+            // читает SMBus/ACPI только с правами администратора. Даём время
+            // WMI-фолбэку (10 сек), потом один раз спрашиваем про перезапуск.
+            if (!elevAsked && tickN >= 20 && t == "--" && !IsElevated())
+                AskElevate();
 
             // игра в TOPMOST? поднимаем себя снова — иначе можем быть перекрыты
             if (topmostOn && IsHandleCreated)

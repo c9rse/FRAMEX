@@ -30,6 +30,7 @@ namespace Framex
 
         TextBox diagText;
         GButton rtssBtn;
+        GButton autoBtn;
         GButton injectBtn;
         TextBox sysBox;
         Timer uiTimer;
@@ -872,6 +873,15 @@ namespace Framex
                     app.SetFpsRtss(!app.CfgFpsRtss());
                     RefreshUi();
                 });
+            // авто-переключение PresentMon <-> RTSS: сам выбирает живой
+            // источник, когда текущий молчит10 секунд. По умолчанию выкл
+            autoBtn = MakeOption(card, "Авто", 316, 58, 160, 38,
+                delegate
+                {
+                    if (sync) return;
+                    app.SetFpsAuto(!app.CfgFpsAuto());
+                    RefreshUi();
+                });
             Note(card, "PresentMon используется по умолчанию", 104, 28, cardWidth - 56);
             Div(card, 136, cardWidth - 52);
 
@@ -906,13 +916,13 @@ namespace Framex
             diagText.ScrollBars = ScrollBars.None;
             diagText.WordWrap = false;
             diagText.Location = new Point(26, 344);
-            diagText.Size = new Size(cardWidth - 52, 108);   // хватает на все строки без скроллбара
+            diagText.Size = new Size(cardWidth - 52, 118);   // 8 строк без скроллбара
             diagText.Text = string.Join(Environment.NewLine, OverlayForm.DiagLines());
             card.Controls.Add(diagText);
 
             int actionY = 466;
             int actionGap = 10;
-            int actionWidth = (cardWidth - 76 - actionGap * 2) / 3;
+            int actionWidth = (cardWidth - 76 - actionGap * 3) / 4;
             MakeOption(card, "Открыть лог", 26, actionY, actionWidth, 34,
                 delegate { OverlayForm.OpenLog(); });
             MakeOption(card, "Очистить лог", 26 + actionWidth + actionGap, actionY, actionWidth, 34,
@@ -929,6 +939,21 @@ namespace Framex
                     }
                     catch (Exception) { }
                 });
+            // температура CPU (SMBus) читается только от админа —
+            // кнопка повышения прав; после перезапуска просто показывает статус
+            if (OverlayForm.IsElevated())
+            {
+                GButton elev = MakeOption(card, "От администратора",
+                    26 + (actionWidth + actionGap) * 3, actionY, actionWidth, 34,
+                    delegate { });
+                elev.Active = true;
+            }
+            else
+            {
+                MakeOption(card, "Запуск от админа",
+                    26 + (actionWidth + actionGap) * 3, actionY, actionWidth, 34,
+                    delegate { app.RelaunchElevated(); });
+            }
 
             return p;
         }
@@ -952,7 +977,7 @@ namespace Framex
             card.Controls.Add(description);
 
             Label version = new Label();
-            version.Text = Loc.T("Версия 1.2.1");
+            version.Text = Loc.T("Версия 1.2.2");
             version.ForeColor = DIM;
             version.BackColor = Color.Transparent;
             version.AutoSize = true;
@@ -1049,6 +1074,7 @@ namespace Framex
                 }
 
                 if (rtssBtn != null) rtssBtn.Active = app.CfgFpsRtss();
+                if (autoBtn != null) autoBtn.Active = app.CfgFpsAuto();
                 if (injectBtn != null) injectBtn.Active = app.CfgInject();
                 if (brandBtn != null) brandBtn.Active = app.CfgShowBrand();
                 if (graphBtn != null) graphBtn.Active = app.CfgShowGraph();
@@ -1074,6 +1100,7 @@ namespace Framex
                 InvalidateButtons(langB);
                 for (int i = 0; i < fonB.Count; i++) fonB[i].Invalidate();
                 if (rtssBtn != null) rtssBtn.Invalidate();
+                if (autoBtn != null) autoBtn.Invalidate();
                 if (injectBtn != null) injectBtn.Invalidate();
                 if (brandBtn != null) brandBtn.Invalidate();
                 if (graphBtn != null) graphBtn.Invalidate();
